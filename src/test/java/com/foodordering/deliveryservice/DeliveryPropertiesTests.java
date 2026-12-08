@@ -15,13 +15,21 @@ class DeliveryPropertiesTests {
 					"delivery.rabbitmq.port=5672",
 					"delivery.rabbitmq.username=guest",
 					"delivery.rabbitmq.password=guest",
+					"delivery.rabbitmq.publisher-confirm-timeout-millis=5000",
+					"delivery.rabbitmq.topology.input-exchange=delivery.events",
+					"delivery.rabbitmq.topology.input-routing-key=delivery.requested.v1",
+					"delivery.rabbitmq.topology.input-queue=delivery.requests.v1",
+					"delivery.rabbitmq.topology.dead-letter-exchange=delivery.dead-letter",
+					"delivery.rabbitmq.topology.dead-letter-routing-key=delivery.requests.v1",
+					"delivery.rabbitmq.topology.dead-letter-queue=delivery.requests.v1.dlq",
 					"delivery.simulator.base-url=http://localhost:8090",
 					"delivery.timeouts.connect-millis=2000",
 					"delivery.timeouts.response-millis=5000",
 					"delivery.retry.max-attempts=5",
 					"delivery.retry.initial-backoff-millis=1000",
 					"delivery.retry.max-backoff-millis=30000",
-					"delivery.dispatch.worker-concurrency=4");
+					"delivery.dispatch.worker-concurrency=4",
+					"spring.rabbitmq.listener.simple.auto-startup=false");
 
 	@Test
 	void invalidWorkerConcurrencyRejectsApplicationStartup() {

@@ -38,7 +38,23 @@ public record DeliveryProperties(
 			@NotBlank String host,
 			@Min(1) @Max(65535) int port,
 			@NotBlank String username,
-			@NotBlank String password) {
+			@NotBlank String password,
+			@Min(1) @Max(120000) long publisherConfirmTimeoutMillis,
+			@Valid @NotNull Topology topology) {
+	}
+
+	public record Topology(
+			@NotBlank String inputExchange,
+			@NotBlank String inputRoutingKey,
+			@NotBlank String inputQueue,
+			@NotBlank String deadLetterExchange,
+			@NotBlank String deadLetterRoutingKey,
+			@NotBlank String deadLetterQueue) {
+
+		@AssertTrue(message = "Delivery input and dead-letter queues must be distinct.")
+		public boolean areQueueNamesDistinct() {
+			return inputQueue == null || deadLetterQueue == null || !inputQueue.equals(deadLetterQueue);
+		}
 	}
 
 	public record Simulator(@NotNull URI baseUrl) {

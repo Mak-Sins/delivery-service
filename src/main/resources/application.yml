@@ -8,6 +8,10 @@ spring:
     port: ${delivery.rabbitmq.port}
     username: ${delivery.rabbitmq.username}
     password: ${delivery.rabbitmq.password}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
 
 server:
   address: ${SERVER_ADDRESS:0.0.0.0}
@@ -21,6 +25,14 @@ delivery:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-timeout-millis: ${DELIVERY_RABBITMQ_PUBLISHER_CONFIRM_TIMEOUT_MILLIS:5000}
+    topology:
+      input-exchange: ${DELIVERY_REQUEST_EXCHANGE:delivery.events}
+      input-routing-key: ${DELIVERY_REQUEST_ROUTING_KEY:delivery.requested.v1}
+      input-queue: ${DELIVERY_REQUEST_QUEUE:delivery.requests.v1}
+      dead-letter-exchange: ${DELIVERY_DEAD_LETTER_EXCHANGE:delivery.dead-letter}
+      dead-letter-routing-key: ${DELIVERY_DEAD_LETTER_ROUTING_KEY:delivery.requests.v1}
+      dead-letter-queue: ${DELIVERY_DEAD_LETTER_QUEUE:delivery.requests.v1.dlq}
   simulator:
     base-url: ${SIMULATOR_BASE_URL:http://localhost:8090}
   timeouts:

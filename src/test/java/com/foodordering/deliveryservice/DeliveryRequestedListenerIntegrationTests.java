@@ -1,0 +1,233 @@
+package com.foodordering.deliveryservice;
+
+import java.nio.charset.StandardCharsets;
+
+import com.foodordering.deliveryservice.config.DeliveryProperties;
+import com.foodordering.deliveryservice.messaging.ConfirmedRabbitPublisher;
+import com.foodordering.deliveryservice.messaging.DeliveryRequestedEventDecoder;
+import com.foodordering.deliveryservice.messaging.DeliveryRequestedListener;
+import com.foodordering.deliveryservice.messaging.InvalidDeliveryRequestedEventException;
+import com.foodordering.deliveryservice.persistence.DeliveryDocument;
+import com.foodordering.deliveryservice.persistence.DeliveryStatus;
+import com.foodordering.deliveryservice.service.DeliveryRequestPersistenceService;
+import com.rabbitmq.client.Channel;
+import com.rabbitmq.client.GetResponse;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.Declarables;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageDeliveryMode;
+import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.rabbit.core.RabbitAdmin;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+@Testcontainers
+@SpringBootTest(properties = "spring.rabbitmq.listener.simple.auto-startup=false")
+class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegrationTest {
+
+	private static final String RABBITMQ_USER = "delivery-test";
+	private static final String RABBITMQ_PASSWORD = "delivery-test";
+	private static final String ORDER_ID = "123e4567-e89b-12d3-a456-426614174000";
+
+	@Container
+	private static final GenericContainer<?> RABBITMQ = new GenericContainer<>(
+			DockerImageName.parse("rabbitmq:4-management"))
+			.withEnv("RABBITMQ_DEFAULT_USER", RABBITMQ_USER)
+			.withEnv("RABBITMQ_DEFAULT_PASS", RABBITMQ_PASSWORD)
+			.withExposedPorts(5672)
+			.waitingFor(Wait.forLogMessage(".*Server startup complete.*", 1));
+
+	@Autowired
+	private DeliveryRequestedListener listener;
+
+	@Autowired
+	private DeliveryRequestedEventDecoder decoder;
+
+	@Autowired
+	private ConfirmedRabbitPublisher publisher;
+
+	@Autowired
+	private DeliveryProperties properties;
+
+	@Autowired
+	private MongoTemplate mongoTemplate;
+
+	@Autowired
+	private RabbitTemplate rabbitTemplate;
+
+	@Autowired
+	private RabbitAdmin rabbitAdmin;
+
+	@Autowired
+	private Declarables deliveryTopology;
+
+	@DynamicPropertySource
+	public static void configureServices(DynamicPropertyRegistry registry) {
+		registry.add("delivery.mongodb.uri", MONGODB::getReplicaSetUrl);
+		registry.add("spring.mongodb.uri", MONGODB::getReplicaSetUrl);
+		registry.add("delivery.rabbitmq.host", RABBITMQ::getHost);
+		registry.add("delivery.rabbitmq.port", RABBITMQ::getFirstMappedPort);
+		registry.add("delivery.rabbitmq.username", () -> RABBITMQ_USER);
+		registry.add("delivery.rabbitmq.password", () -> RABBITMQ_PASSWORD);
+	}
+
+	@BeforeEach
+	void clearTestData() {
+		DeliveryProperties.Topology topology = properties.rabbitmq().topology();
+		rabbitAdmin.purgeQueue(topology.inputQueue(), true);
+		rabbitAdmin.purgeQueue(topology.deadLetterQueue(), true);
+		mongoTemplate.remove(new Query(), DeliveryDocument.class);
+	}
+
+	@Test
+	void declaresDurableQueuesAndRoutesDeliveryRequests() {
+		assertThat(deliveryTopology.getDeclarables().stream()
+				.filter(org.springframework.amqp.core.Queue.class::isInstance)
+				.map(org.springframework.amqp.core.Queue.class::cast))
+				.hasSize(2)
+				.allMatch(org.springframework.amqp.core.Queue::isDurable);
+
+		DeliveryProperties.Topology topology = properties.rabbitmq().topology();
+		assertThat(rabbitAdmin.getQueueProperties(topology.inputQueue())).isNotNull();
+		assertThat(rabbitAdmin.getQueueProperties(topology.deadLetterQueue())).isNotNull();
+
+		rabbitTemplate.send(
+				topology.inputExchange(),
+				topology.inputRoutingKey(),
+				jsonMessage(validEvent()));
+
+		Message queued = rabbitTemplate.receive(topology.inputQueue(), 1000);
+		assertThat(queued).isNotNull();
+		assertThat(queued.getBody()).isEqualTo(validEvent().getBytes(StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void persistsValidEventBeforeAcknowledgingIt() throws Exception {
+		Channel channel = mock(Channel.class);
+		Message message = message(validEvent(), 41L);
+		doAnswer(invocation -> {
+			DeliveryDocument persisted = mongoTemplate.findOne(
+					Query.query(Criteria.where("orderId").is(ORDER_ID)),
+					DeliveryDocument.class);
+			assertThat(persisted).isNotNull();
+			assertThat(persisted.status()).isEqualTo(DeliveryStatus.PENDING);
+			return null;
+		}).when(channel).basicAck(41L, false);
+
+		listener.receive(message, channel);
+
+		verify(channel).basicAck(41L, false);
+		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+	}
+
+	@Test
+	void rejectsUnsupportedEventVersionWithStableReason() {
+		String unsupportedVersion = validEvent().replace("\"eventVersion\": 1", "\"eventVersion\": 2");
+
+		assertThatThrownBy(() -> decoder.decode(unsupportedVersion.getBytes(StandardCharsets.UTF_8)))
+				.isInstanceOfSatisfying(
+						InvalidDeliveryRequestedEventException.class,
+						exception -> assertThat(exception.reasonCode()).isEqualTo("UNSUPPORTED_EVENT_VERSION"));
+	}
+
+	@Test
+	void deadLettersInvalidEventWithStableReasonAndAcknowledgesAfterConfirmedPublish() throws Exception {
+		String invalidEvent = validEvent().replace("\"houseNumber\": 17", "\"houseNumber\": 51");
+		Channel channel = mock(Channel.class);
+		Message message = message(invalidEvent, 42L);
+		DeliveryProperties.Topology topology = properties.rabbitmq().topology();
+
+		doAnswer(invocation -> {
+			GetResponse deadLetter = rabbitTemplate.execute(
+					rabbitChannel -> rabbitChannel.basicGet(topology.deadLetterQueue(), true));
+			assertThat(deadLetter).isNotNull();
+			assertThat(deadLetter.getBody()).isEqualTo(invalidEvent.getBytes(StandardCharsets.UTF_8));
+			assertThat(deadLetter.getProps().getHeaders().get("x-failure-reason").toString())
+					.isEqualTo("INVALID_DELIVERY_ADDRESS");
+			assertThat(deadLetter.getProps().getDeliveryMode()).isEqualTo(2);
+			return null;
+		}).when(channel).basicAck(42L, false);
+
+		listener.receive(message, channel);
+
+		verify(channel).basicAck(42L, false);
+		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).isEmpty();
+	}
+
+	@Test
+	void requeuesWhenMongoPersistenceFailsWithoutAcknowledging() throws Exception {
+		DeliveryRequestPersistenceService failingService = mock(DeliveryRequestPersistenceService.class);
+		doThrow(new DataAccessResourceFailureException("MongoDB unavailable"))
+				.when(failingService)
+				.persist(any());
+		DeliveryRequestedListener failingListener = new DeliveryRequestedListener(
+				decoder,
+				failingService,
+				publisher,
+				properties);
+		Channel channel = mock(Channel.class);
+
+		failingListener.receive(message(validEvent(), 43L), channel);
+
+		verify(channel).basicNack(43L, false, true);
+		verify(channel, never()).basicAck(anyLong(), anyBoolean());
+		assertThat(rabbitTemplate.receive(properties.rabbitmq().topology().deadLetterQueue(), 100))
+				.isNull();
+	}
+
+	private static Message jsonMessage(String body) {
+		MessageProperties messageProperties = new MessageProperties();
+		messageProperties.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
+		messageProperties.setContentType(MessageProperties.CONTENT_TYPE_JSON);
+		return new Message(body.getBytes(StandardCharsets.UTF_8), messageProperties);
+	}
+
+	private static Message message(String body, long deliveryTag) {
+		MessageProperties messageProperties = new MessageProperties();
+		messageProperties.setDeliveryTag(deliveryTag);
+		messageProperties.setContentType(MessageProperties.CONTENT_TYPE_JSON);
+		return new Message(body.getBytes(StandardCharsets.UTF_8), messageProperties);
+	}
+
+	private static String validEvent() {
+		return """
+				{
+				  "eventVersion": 1,
+				  "eventId": "123e4567-e89b-12d3-a456-426614174001",
+				  "eventType": "DeliveryRequested",
+				  "orderId": "%s",
+				  "requestedAt": "2026-12-08T12:00:00Z",
+				  "deliveryAddress": {
+				    "city": "Beograd",
+				    "streetName": "Teslina",
+				    "houseNumber": 17
+				  }
+				}
+				""".formatted(ORDER_ID);
+	}
+}

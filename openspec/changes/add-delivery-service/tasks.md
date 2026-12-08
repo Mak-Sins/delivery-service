@@ -12,7 +12,7 @@
 
 ## 3. Delivery event intake
 
-- [ ] 3.1 Implement version 1 `DeliveryRequested` validation and durable RabbitMQ consumption with manual acknowledgment; verify valid messages are acknowledged only after persistence, invalid messages are dead-lettered, and transient database failures remain unacknowledged.
+- [x] 3.1 Implement version 1 `DeliveryRequested` validation and durable RabbitMQ consumption with manual acknowledgment; verify valid messages are acknowledged only after persistence, invalid messages are dead-lettered, and transient database failures remain unacknowledged.
 - [ ] 3.2 Implement `orderId` and event-ID idempotency, including conflicting address detection; verify equivalent redelivery creates one delivery and conflicting reuse is dead-lettered.
 - [ ] 3.3 Add platform-contract compatibility tests and document the expected event schema and RabbitMQ configuration; verify tests consume the canonical platform fixtures.
 
