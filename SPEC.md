@@ -88,6 +88,36 @@ new eligible order. Equivalent idempotent replays do not create another
 delivery event. There is no automatic backfill: orders that existed before
 this integration and have no outbox event are not sent to Delivery.
 
+The canonical schema and fixtures live in the sibling `food-ordering-platform`
+checkout at `contracts/delivery-requested-v1.schema.json` and
+`contracts/fixtures/delivery-requested-v1/`. Compatibility tests decode the
+canonical valid fixture and verify every canonical invalid fixture is
+rejected. Run them with `mvn -B test` from this repository. If the platform
+contracts directory is elsewhere, set
+`-Dplatform.contracts.dir=<contracts-directory>`; the tests fail explicitly
+when the canonical fixture set is unavailable rather than silently using a
+local copy.
+
+### RabbitMQ configuration
+
+The service declares durable direct exchanges and durable queues with these
+defaults:
+
+| Purpose | Exchange | Routing key | Queue |
+| --- | --- | --- | --- |
+| Delivery request input | `delivery.events` | `delivery.requested.v1` | `delivery.requests.v1` |
+| Dead letters | `delivery.dead-letter` | `delivery.requests.v1` | `delivery.requests.v1.dlq` |
+
+Configure the connection with `RABBITMQ_HOST`, `RABBITMQ_PORT`,
+`RABBITMQ_USERNAME`, and `RABBITMQ_PASSWORD`. Override topology names with
+`DELIVERY_REQUEST_EXCHANGE`, `DELIVERY_REQUEST_ROUTING_KEY`,
+`DELIVERY_REQUEST_QUEUE`, `DELIVERY_DEAD_LETTER_EXCHANGE`,
+`DELIVERY_DEAD_LETTER_ROUTING_KEY`, and `DELIVERY_DEAD_LETTER_QUEUE`.
+Consumers use manual acknowledgments: valid messages are acknowledged after
+MongoDB persistence, while invalid or conflicting events are acknowledged
+only after confirmed publication to the dead-letter queue. Transient
+persistence failures are requeued.
+
 ## Functional requirements
 
 ### Durable event intake

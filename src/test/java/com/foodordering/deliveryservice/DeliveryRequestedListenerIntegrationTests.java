@@ -1,6 +1,11 @@
 package com.foodordering.deliveryservice;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.stream.Stream;
 
 import com.foodordering.deliveryservice.config.DeliveryProperties;
 import com.foodordering.deliveryservice.messaging.ConfirmedRabbitPublisher;
@@ -235,6 +240,49 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 	}
 
 	@Test
+	void decodesCanonicalPlatformDeliveryRequestedFixture() throws IOException {
+		Path fixture = deliveryEventFixturesDirectory()
+				.resolve("valid")
+				.resolve("delivery-requested.json");
+		assertThat(Files.isRegularFile(fixture))
+				.as("canonical platform fixture at %s", fixture.toAbsolutePath())
+				.isTrue();
+
+		var event = decoder.decode(Files.readAllBytes(fixture));
+
+		assertThat(event.eventVersion()).isEqualTo(1);
+		assertThat(event.eventType()).isEqualTo("DeliveryRequested");
+		assertThat(event.eventId()).isEqualTo("11111111-1111-4111-8111-111111111113");
+		assertThat(event.orderId()).isEqualTo("11111111-1111-4111-8111-111111111112");
+		assertThat(event.deliveryAddress().city()).isEqualTo("Beograd");
+		assertThat(event.deliveryAddress().streetName()).isEqualTo("Teslina");
+		assertThat(event.deliveryAddress().houseNumber()).isEqualTo(10);
+	}
+
+	@Test
+	void rejectsEveryCanonicalPlatformInvalidDeliveryRequestedFixture() throws IOException {
+		Path invalidFixturesDirectory = deliveryEventFixturesDirectory().resolve("invalid");
+		assertThat(Files.isDirectory(invalidFixturesDirectory))
+				.as("canonical platform invalid fixtures at %s", invalidFixturesDirectory.toAbsolutePath())
+				.isTrue();
+
+		List<Path> fixtures;
+		try (Stream<Path> files = Files.list(invalidFixturesDirectory)) {
+			fixtures = files.filter(Files::isRegularFile)
+					.filter(path -> path.getFileName().toString().endsWith(".json"))
+					.sorted()
+					.toList();
+		}
+		assertThat(fixtures).isNotEmpty();
+
+		for (Path fixture : fixtures) {
+			assertThatThrownBy(() -> decoder.decode(Files.readAllBytes(fixture)))
+					.as("canonical invalid fixture %s", fixture.getFileName())
+					.isInstanceOf(InvalidDeliveryRequestedEventException.class);
+		}
+	}
+
+	@Test
 	void deadLettersInvalidEventWithStableReasonAndAcknowledgesAfterConfirmedPublish() throws Exception {
 		String invalidEvent = validEvent().replace("\"houseNumber\": 17", "\"houseNumber\": 51");
 		Channel channel = mock(Channel.class);
@@ -291,6 +339,15 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 		messageProperties.setDeliveryTag(deliveryTag);
 		messageProperties.setContentType(MessageProperties.CONTENT_TYPE_JSON);
 		return new Message(body.getBytes(StandardCharsets.UTF_8), messageProperties);
+	}
+
+	private static Path deliveryEventFixturesDirectory() {
+		String configuredContractsDirectory = System.getProperty("platform.contracts.dir");
+		Path contractsDirectory = configuredContractsDirectory == null
+						|| configuredContractsDirectory.isBlank()
+				? Path.of("..", "food-ordering-platform", "contracts")
+				: Path.of(configuredContractsDirectory);
+		return contractsDirectory.resolve("fixtures").resolve("delivery-requested-v1");
 	}
 
 	private void assertDeadLetterOnAcknowledgment(
