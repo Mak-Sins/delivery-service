@@ -14,6 +14,7 @@ import com.foodordering.deliveryservice.messaging.DeliveryRequestedListener;
 import com.foodordering.deliveryservice.messaging.InvalidDeliveryRequestedEventException;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
 import com.foodordering.deliveryservice.persistence.DeliveryStatus;
+import com.foodordering.deliveryservice.service.DeliveryAssignmentService;
 import com.foodordering.deliveryservice.service.DeliveryRequestPersistenceService;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.GetResponse;
@@ -315,6 +316,7 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 		DeliveryRequestedListener failingListener = new DeliveryRequestedListener(
 				decoder,
 				failingService,
+				mock(DeliveryAssignmentService.class),
 				publisher,
 				properties);
 		Channel channel = mock(Channel.class);

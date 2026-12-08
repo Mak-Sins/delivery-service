@@ -18,7 +18,7 @@
 
 ## 4. Driver assignment and lifecycle
 
-- [ ] 4.1 Implement city-matched `GREEN` driver claiming and FIFO pending assignment; verify tests cover no-driver pending behavior, a driver becoming available, and concurrent claims that cannot double-assign a driver.
+- [x] 4.1 Implement city-matched `GREEN` driver claiming and FIFO pending assignment; verify tests cover no-driver pending behavior, a driver becoming available, and concurrent claims that cannot double-assign a driver.
 - [ ] 4.2 Implement versioned driver-state transitions and idempotent completion handling; verify tests reject `YELLOW -> RED`, stale transitions, and completion callbacks for unknown assignments.
 - [ ] 4.3 Persist assignment completion deadlines and driver transition schedules; verify repository tests retrieve the same deadlines after application restart.
 
