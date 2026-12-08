@@ -77,6 +77,8 @@ class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
 				requestedAt,
 				null,
 				null,
+				null,
+				null,
 				null));
 		setDriverGreen("driver-01", 3);
 		setDriverGreen("driver-02", 7);

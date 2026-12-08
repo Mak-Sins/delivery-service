@@ -188,6 +188,8 @@ class DeliveryAssignmentIntegrationTests extends AbstractMongoIntegrationTest {
 				requestedAt,
 				null,
 				null,
+				null,
+				null,
 				null));
 	}
 

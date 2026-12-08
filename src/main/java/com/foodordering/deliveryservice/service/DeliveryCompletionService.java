@@ -1,6 +1,7 @@
 package com.foodordering.deliveryservice.service;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
@@ -35,13 +36,28 @@ public class DeliveryCompletionService {
 	}
 
 	public DeliveryCompletionOutcome complete(String assignmentId) {
+		return complete(assignmentId, null, Instant.now());
+	}
+
+	public DeliveryCompletionOutcome complete(
+			String assignmentId,
+			String completionEventId,
+			Instant completedAt) {
 		Objects.requireNonNull(assignmentId, "assignmentId must not be null");
+		Objects.requireNonNull(completedAt, "completedAt must not be null");
 		if (assignmentId.isBlank()) {
 			throw new IllegalArgumentException("Assignment ID must not be blank.");
 		}
+		if (completionEventId != null && completionEventId.isBlank()) {
+			throw new IllegalArgumentException("Completion event ID must not be blank.");
+		}
+		Instant persistedCompletedAt = completedAt.truncatedTo(ChronoUnit.MILLIS);
 
 		DeliveryCompletionOutcome outcome =
-				transactionTemplate.execute(status -> completeWithinTransaction(assignmentId));
+				transactionTemplate.execute(status -> completeWithinTransaction(
+						assignmentId,
+						completionEventId,
+						persistedCompletedAt));
 		if (outcome == DeliveryCompletionOutcome.COMPLETED
 				|| outcome == DeliveryCompletionOutcome.ALREADY_COMPLETED) {
 			DeliveryDocument delivery = findDeliveryByAssignmentId(assignmentId);
@@ -55,13 +71,22 @@ public class DeliveryCompletionService {
 		return outcome;
 	}
 
-	private DeliveryCompletionOutcome completeWithinTransaction(String assignmentId) {
+	private DeliveryCompletionOutcome completeWithinTransaction(
+			String assignmentId,
+			String completionEventId,
+			Instant completedAt) {
 		DeliveryDocument delivery = findDeliveryByAssignmentId(assignmentId);
 		if (delivery == null) {
 			return DeliveryCompletionOutcome.UNKNOWN_ASSIGNMENT;
 		}
 		if (delivery.status() == DeliveryStatus.COMPLETED) {
-			return DeliveryCompletionOutcome.ALREADY_COMPLETED;
+			if (completionEventId == null) {
+				return DeliveryCompletionOutcome.ALREADY_COMPLETED;
+			}
+			return completionEventId.equals(delivery.completionEventId())
+							&& completedAt.equals(delivery.completedAt())
+					? DeliveryCompletionOutcome.ALREADY_COMPLETED
+					: DeliveryCompletionOutcome.CONFLICTING_REPLAY;
 		}
 		if (delivery.status() != DeliveryStatus.ASSIGNED || delivery.assignedDriverId() == null) {
 			return DeliveryCompletionOutcome.ASSIGNMENT_MISMATCH;
@@ -74,7 +99,6 @@ public class DeliveryCompletionService {
 			return DeliveryCompletionOutcome.ASSIGNMENT_MISMATCH;
 		}
 
-		Instant completedAt = Instant.now();
 		DriverDocument releasedDriver = mongoTemplate.findAndModify(
 				Query.query(Criteria.where("_id").is(driver.id())
 								.and("state").is(DriverState.YELLOW)
@@ -96,7 +120,10 @@ public class DeliveryCompletionService {
 								.and("status").is(DeliveryStatus.ASSIGNED)
 								.and("assignmentId").is(assignmentId)
 								.and("assignedDriverId").is(driver.id())),
-				new Update().set("status", DeliveryStatus.COMPLETED),
+				new Update()
+						.set("status", DeliveryStatus.COMPLETED)
+						.set("completionEventId", completionEventId)
+						.set("completedAt", completedAt),
 				FindAndModifyOptions.options().returnNew(true),
 				DeliveryDocument.class);
 		if (completedDelivery == null) {

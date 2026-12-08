@@ -167,7 +167,9 @@ class DeliveryPersistenceIntegrationTests extends AbstractMongoIntegrationTest {
 				Instant.parse("2026-01-02T03:04:05Z"),
 				Instant.parse("2026-01-02T03:04:10Z"),
 				"driver-01",
-				Instant.parse("2026-01-02T03:04:30Z"));
+				Instant.parse("2026-01-02T03:04:30Z"),
+				null,
+				null);
 	}
 
 	private static DeliveryDocument pendingDelivery(String orderId, String eventId) {
@@ -179,6 +181,8 @@ class DeliveryPersistenceIntegrationTests extends AbstractMongoIntegrationTest {
 				new DeliveryAddress("Beograd", "Teslina", 17),
 				DeliveryStatus.PENDING,
 				Instant.parse("2026-01-02T03:04:05Z"),
+				null,
+				null,
 				null,
 				null,
 				null);

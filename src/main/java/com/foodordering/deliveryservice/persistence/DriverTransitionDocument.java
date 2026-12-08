@@ -9,7 +9,9 @@ import org.springframework.data.mongodb.core.mapping.Document;
 public record DriverTransitionDocument(
 		@Id String transitionId,
 		String driverId,
+		DriverState expectedState,
 		long expectedStateVersion,
 		DriverState targetState,
-		Instant occurredAt) {
+		Instant occurredAt,
+		Instant nextTransitionAt) {
 }

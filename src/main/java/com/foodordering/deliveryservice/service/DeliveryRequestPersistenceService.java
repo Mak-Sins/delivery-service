@@ -101,6 +101,8 @@ public class DeliveryRequestPersistenceService {
 				event.requestedAt().toInstant(),
 				null,
 				null,
+				null,
+				null,
 				null);
 	}
 

@@ -240,6 +240,8 @@ class DeliveryLifecycleIntegrationTests extends AbstractMongoIntegrationTest {
 				requestedAt,
 				null,
 				null,
+				null,
+				null,
 				null));
 	}
 
@@ -254,6 +256,8 @@ class DeliveryLifecycleIntegrationTests extends AbstractMongoIntegrationTest {
 				Instant.parse("2026-12-08T08:00:00Z"),
 				Instant.parse("2026-12-08T08:01:00Z"),
 				driverId,
+				null,
+				null,
 				null));
 	}
 

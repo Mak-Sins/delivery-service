@@ -17,5 +17,7 @@ public record DeliveryDocument(
 		Instant requestedAt,
 		Instant assignedAt,
 		String assignedDriverId,
-		Instant completionDueAt) {
+		Instant completionDueAt,
+		String completionEventId,
+		Instant completedAt) {
 }
