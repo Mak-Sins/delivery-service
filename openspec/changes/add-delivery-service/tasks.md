@@ -2,8 +2,8 @@
 
 ## 1. Service foundation
 
-- [ ] 1.1 Scaffold the Java 21 / Spring Boot application and verify the project builds and its focused unit-test suite passes.
-- [ ] 1.2 Add validated configuration for MongoDB, RabbitMQ, simulator URLs, timeouts, retry limits, and bounded worker concurrency; verify startup rejects invalid configuration and health/readiness endpoints behave as documented.
+- [x] 1.1 Scaffold the Java 21 / Spring Boot application and verify the project builds and its focused unit-test suite passes.
+- [x] 1.2 Add validated configuration for MongoDB, RabbitMQ, simulator URLs, timeouts, retry limits, and bounded worker concurrency; verify startup rejects invalid configuration and health/readiness endpoints behave as documented.
 
 ## 2. Driver and delivery persistence
 

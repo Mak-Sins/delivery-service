@@ -1,0 +1,51 @@
+spring:
+  application:
+    name: delivery-service
+  data:
+    mongodb:
+      uri: ${delivery.mongodb.uri}
+  rabbitmq:
+    host: ${delivery.rabbitmq.host}
+    port: ${delivery.rabbitmq.port}
+    username: ${delivery.rabbitmq.username}
+    password: ${delivery.rabbitmq.password}
+
+server:
+  address: ${SERVER_ADDRESS:0.0.0.0}
+  port: ${SERVER_PORT:8080}
+
+delivery:
+  mongodb:
+    uri: ${MONGODB_URI:mongodb://localhost:27017/delivery?replicaSet=rs0}
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+  simulator:
+    base-url: ${SIMULATOR_BASE_URL:http://localhost:8090}
+  timeouts:
+    connect-millis: ${DELIVERY_CONNECT_TIMEOUT_MILLIS:2000}
+    response-millis: ${DELIVERY_RESPONSE_TIMEOUT_MILLIS:5000}
+  retry:
+    max-attempts: ${DELIVERY_RETRY_MAX_ATTEMPTS:5}
+    initial-backoff-millis: ${DELIVERY_RETRY_INITIAL_BACKOFF_MILLIS:1000}
+    max-backoff-millis: ${DELIVERY_RETRY_MAX_BACKOFF_MILLIS:30000}
+  dispatch:
+    worker-concurrency: ${DELIVERY_WORKER_CONCURRENCY:4}
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState
+      show-details: never
+  endpoints:
+    web:
+      exposure:
+        include: health
