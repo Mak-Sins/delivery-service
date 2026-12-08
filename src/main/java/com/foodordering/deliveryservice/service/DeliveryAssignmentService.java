@@ -2,6 +2,7 @@ package com.foodordering.deliveryservice.service;
 
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
 import com.foodordering.deliveryservice.persistence.DeliveryStatus;
@@ -25,6 +26,8 @@ import org.springframework.stereotype.Service;
 public class DeliveryAssignmentService {
 
 	private static final int MAX_TRANSACTION_ATTEMPTS = 5;
+	private static final long MIN_COMPLETION_SECONDS = 15;
+	private static final long MAX_COMPLETION_SECONDS = 40;
 
 	private final MongoTemplate mongoTemplate;
 	private final TransactionTemplate transactionTemplate;
@@ -71,16 +74,19 @@ public class DeliveryAssignmentService {
 		}
 
 		Instant assignedAt = Instant.now();
+		Instant completionDueAt = assignedAt.plusSeconds(
+				ThreadLocalRandom.current().nextLong(MIN_COMPLETION_SECONDS, MAX_COMPLETION_SECONDS + 1));
 		String assignmentId = UUID.randomUUID().toString();
 		DriverDocument driver = mongoTemplate.findAndModify(
 				Query.query(Criteria.where("city").is(city)
-								.and("state").is(DriverState.GREEN))
+								.and("state").is(DriverState.GREEN)
+								.and("activeAssignmentId").is(null))
 						.with(Sort.by(Sort.Order.asc("_id"))),
 				new Update()
 						.set("state", DriverState.YELLOW)
 						.inc("stateVersion", 1)
 						.set("stateChangedAt", assignedAt)
-						.unset("nextTransitionAt")
+						.set("nextTransitionAt", completionDueAt)
 						.set("activeAssignmentId", assignmentId),
 				FindAndModifyOptions.options().returnNew(true),
 				DriverDocument.class);
@@ -95,7 +101,8 @@ public class DeliveryAssignmentService {
 						.set("status", DeliveryStatus.ASSIGNED)
 						.set("assignmentId", assignmentId)
 						.set("assignedAt", assignedAt)
-						.set("assignedDriverId", driver.id()),
+						.set("assignedDriverId", driver.id())
+						.set("completionDueAt", completionDueAt),
 				FindAndModifyOptions.options().returnNew(true),
 				DeliveryDocument.class);
 		if (assignedDelivery == null) {
