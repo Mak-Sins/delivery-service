@@ -3,6 +3,7 @@ package com.foodordering.deliveryservice.messaging;
 import java.io.IOException;
 
 import com.foodordering.deliveryservice.config.DeliveryProperties;
+import com.foodordering.deliveryservice.service.ConflictingDeliveryRequestException;
 import com.foodordering.deliveryservice.service.DeliveryRequestPersistenceService;
 import com.rabbitmq.client.Channel;
 
@@ -50,6 +51,9 @@ public class DeliveryRequestedListener {
 
 		try {
 			persistenceService.persist(event);
+		} catch (ConflictingDeliveryRequestException exception) {
+			deadLetter(message, exception.reasonCode(), channel, deliveryTag);
+			return;
 		} catch (DataAccessException exception) {
 			LOGGER.warn("MongoDB could not persist a delivery request; requeueing the message.", exception);
 			channel.basicNack(deliveryTag, false, true);

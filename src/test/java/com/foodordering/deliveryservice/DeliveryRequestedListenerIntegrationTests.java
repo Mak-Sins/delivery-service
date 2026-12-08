@@ -146,6 +146,85 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 	}
 
 	@Test
+	void acknowledgesRedeliveryOfTheSameEventWithoutCreatingAnotherDelivery() throws Exception {
+		listener.receive(message(validEvent(), 44L), mock(Channel.class));
+
+		Channel duplicateChannel = mock(Channel.class);
+		doAnswer(invocation -> {
+			assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+			return null;
+		}).when(duplicateChannel).basicAck(45L, false);
+
+		listener.receive(message(validEvent(), 45L), duplicateChannel);
+
+		verify(duplicateChannel).basicAck(45L, false);
+		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+	}
+
+	@Test
+	void acknowledgesEquivalentOrderRedeliveryWithANewEventId() throws Exception {
+		listener.receive(message(validEvent(), 46L), mock(Channel.class));
+		String equivalentEvent = validEvent().replace(
+				"123e4567-e89b-12d3-a456-426614174001",
+				"123e4567-e89b-12d3-a456-426614174002");
+
+		Channel duplicateChannel = mock(Channel.class);
+		doAnswer(invocation -> {
+			assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+			return null;
+		}).when(duplicateChannel).basicAck(47L, false);
+
+		listener.receive(message(equivalentEvent, 47L), duplicateChannel);
+
+		verify(duplicateChannel).basicAck(47L, false);
+		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+	}
+
+	@Test
+	void deadLettersOrderIdReusedWithDifferentAddress() throws Exception {
+		listener.receive(message(validEvent(), 48L), mock(Channel.class));
+		String conflictingEvent = validEvent()
+				.replace(
+						"123e4567-e89b-12d3-a456-426614174001",
+						"123e4567-e89b-12d3-a456-426614174002")
+				.replace(
+						"\"streetName\": \"Teslina\"",
+						"\"streetName\": \"Nigrutinova\"");
+
+		Channel conflictChannel = mock(Channel.class);
+		assertDeadLetterOnAcknowledgment(
+				conflictChannel,
+				49L,
+				conflictingEvent,
+				"CONFLICTING_ORDER_ID");
+
+		listener.receive(message(conflictingEvent, 49L), conflictChannel);
+
+		verify(conflictChannel).basicAck(49L, false);
+		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+	}
+
+	@Test
+	void deadLettersEventIdReusedForAnotherOrder() throws Exception {
+		listener.receive(message(validEvent(), 50L), mock(Channel.class));
+		String conflictingEvent = validEvent().replace(
+				ORDER_ID,
+				"123e4567-e89b-12d3-a456-426614174003");
+
+		Channel conflictChannel = mock(Channel.class);
+		assertDeadLetterOnAcknowledgment(
+				conflictChannel,
+				51L,
+				conflictingEvent,
+				"CONFLICTING_EVENT_ID");
+
+		listener.receive(message(conflictingEvent, 51L), conflictChannel);
+
+		verify(conflictChannel).basicAck(51L, false);
+		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+	}
+
+	@Test
 	void rejectsUnsupportedEventVersionWithStableReason() {
 		String unsupportedVersion = validEvent().replace("\"eventVersion\": 1", "\"eventVersion\": 2");
 
@@ -212,6 +291,21 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 		messageProperties.setDeliveryTag(deliveryTag);
 		messageProperties.setContentType(MessageProperties.CONTENT_TYPE_JSON);
 		return new Message(body.getBytes(StandardCharsets.UTF_8), messageProperties);
+	}
+
+	private void assertDeadLetterOnAcknowledgment(
+			Channel channel, long deliveryTag, String expectedBody, String expectedReason) throws Exception {
+		DeliveryProperties.Topology topology = properties.rabbitmq().topology();
+		doAnswer(invocation -> {
+			GetResponse deadLetter = rabbitTemplate.execute(
+					rabbitChannel -> rabbitChannel.basicGet(topology.deadLetterQueue(), true));
+			assertThat(deadLetter).isNotNull();
+			assertThat(deadLetter.getBody()).isEqualTo(expectedBody.getBytes(StandardCharsets.UTF_8));
+			assertThat(deadLetter.getProps().getHeaders().get("x-failure-reason").toString())
+					.isEqualTo(expectedReason);
+			assertThat(deadLetter.getProps().getDeliveryMode()).isEqualTo(2);
+			return null;
+		}).when(channel).basicAck(deliveryTag, false);
 	}
 
 	private static String validEvent() {
