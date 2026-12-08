@@ -1,9 +1,8 @@
 spring:
   application:
     name: delivery-service
-  data:
-    mongodb:
-      uri: ${delivery.mongodb.uri}
+  mongodb:
+    uri: ${delivery.mongodb.uri}
   rabbitmq:
     host: ${delivery.rabbitmq.host}
     port: ${delivery.rabbitmq.port}

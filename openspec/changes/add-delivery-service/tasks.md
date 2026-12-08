@@ -7,8 +7,8 @@
 
 ## 2. Driver and delivery persistence
 
-- [ ] 2.1 Implement MongoDB driver and delivery documents, unique indexes, city/state and pending-order indexes, and transaction support; verify persistence integration tests run against a replica-set MongoDB.
-- [ ] 2.2 Seed 20 stable synthetic driver IDs with four drivers per city using idempotent initialization; verify startup seeds once and does not reset existing driver state or deadlines.
+- [x] 2.1 Implement MongoDB driver and delivery documents, unique indexes, city/state and pending-order indexes, and transaction support; verify persistence integration tests run against a replica-set MongoDB.
+- [x] 2.2 Seed 20 stable synthetic driver IDs with four drivers per city using idempotent initialization; verify startup seeds once and does not reset existing driver state or deadlines.
 
 ## 3. Delivery event intake
 

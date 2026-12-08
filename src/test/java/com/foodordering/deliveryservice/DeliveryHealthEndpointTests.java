@@ -8,11 +8,19 @@ import java.net.http.HttpResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class DeliveryHealthEndpointTests {
+class DeliveryHealthEndpointTests extends AbstractMongoIntegrationTest {
+
+	@DynamicPropertySource
+	public static void configureMongo(DynamicPropertyRegistry registry) {
+		registry.add("delivery.mongodb.uri", MONGODB::getReplicaSetUrl);
+		registry.add("spring.mongodb.uri", MONGODB::getReplicaSetUrl);
+	}
 
 	@Value("${local.server.port}")
 	private int port;
