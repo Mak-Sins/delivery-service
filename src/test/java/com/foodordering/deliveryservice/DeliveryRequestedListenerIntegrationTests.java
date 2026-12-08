@@ -53,7 +53,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 @Testcontainers
-@SpringBootTest(properties = "spring.rabbitmq.listener.simple.auto-startup=false")
+@SpringBootTest(properties = {
+		"spring.rabbitmq.listener.simple.auto-startup=false",
+		"delivery.dispatch.enabled=false"
+})
 class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegrationTest {
 
 	private static final String RABBITMQ_USER = "delivery-test";

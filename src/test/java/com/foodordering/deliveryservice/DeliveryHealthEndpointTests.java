@@ -15,7 +15,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(
 		webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-		properties = "spring.rabbitmq.listener.simple.auto-startup=false")
+		properties = {
+				"spring.rabbitmq.listener.simple.auto-startup=false",
+				"delivery.dispatch.enabled=false"
+		})
 class DeliveryHealthEndpointTests extends AbstractMongoIntegrationTest {
 
 	@DynamicPropertySource

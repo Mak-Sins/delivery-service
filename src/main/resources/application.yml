@@ -43,6 +43,7 @@ delivery:
     initial-backoff-millis: ${DELIVERY_RETRY_INITIAL_BACKOFF_MILLIS:1000}
     max-backoff-millis: ${DELIVERY_RETRY_MAX_BACKOFF_MILLIS:30000}
   dispatch:
+    enabled: ${DELIVERY_DISPATCH_ENABLED:true}
     worker-concurrency: ${DELIVERY_WORKER_CONCURRENCY:4}
 
 management:

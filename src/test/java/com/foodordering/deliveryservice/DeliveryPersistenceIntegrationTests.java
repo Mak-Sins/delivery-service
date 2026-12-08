@@ -30,7 +30,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest(properties = "spring.rabbitmq.listener.simple.auto-startup=false")
+@SpringBootTest(properties = {
+		"spring.rabbitmq.listener.simple.auto-startup=false",
+		"delivery.dispatch.enabled=false"
+})
 class DeliveryPersistenceIntegrationTests extends AbstractMongoIntegrationTest {
 
 	@DynamicPropertySource

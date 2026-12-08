@@ -28,7 +28,10 @@ import org.springframework.test.context.DynamicPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(properties = "spring.rabbitmq.listener.simple.auto-startup=false")
+@SpringBootTest(properties = {
+		"spring.rabbitmq.listener.simple.auto-startup=false",
+		"delivery.dispatch.enabled=false"
+})
 class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
 
 	@Autowired
@@ -93,6 +96,7 @@ class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
 				.web(WebApplicationType.NONE)
 				.run(
 						"--delivery.mongodb.uri=" + MONGODB.getReplicaSetUrl(),
+						"--delivery.dispatch.enabled=false",
 						"--spring.rabbitmq.listener.simple.auto-startup=false")) {
 			MongoTemplate restartedMongoTemplate = restartedContext.getBean(MongoTemplate.class);
 			DeliveryDocument reloadedDelivery = restartedMongoTemplate.findById(assigned.id(), DeliveryDocument.class);

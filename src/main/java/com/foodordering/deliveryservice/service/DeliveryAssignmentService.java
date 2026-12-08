@@ -8,6 +8,8 @@ import com.foodordering.deliveryservice.persistence.DeliveryDocument;
 import com.foodordering.deliveryservice.persistence.DeliveryStatus;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
 import com.foodordering.deliveryservice.persistence.DriverState;
+import com.foodordering.deliveryservice.persistence.SimulatorDispatchDocument;
+import com.foodordering.deliveryservice.persistence.SimulatorDispatchStatus;
 import com.mongodb.MongoException;
 
 import org.springframework.dao.DataAccessException;
@@ -108,6 +110,21 @@ public class DeliveryAssignmentService {
 		if (assignedDelivery == null) {
 			throw new AssignmentRaceException();
 		}
+
+		mongoTemplate.insert(new SimulatorDispatchDocument(
+				assignmentId,
+				assignedDelivery.orderId(),
+				driver.id(),
+				completionDueAt,
+				SimulatorDispatchStatus.PENDING,
+				0,
+				assignedAt,
+				null,
+				null,
+				assignedAt,
+				assignedAt,
+				null,
+				null));
 
 		return true;
 	}

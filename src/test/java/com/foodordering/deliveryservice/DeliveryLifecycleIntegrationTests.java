@@ -27,7 +27,10 @@ import org.springframework.test.context.DynamicPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(properties = "spring.rabbitmq.listener.simple.auto-startup=false")
+@SpringBootTest(properties = {
+		"spring.rabbitmq.listener.simple.auto-startup=false",
+		"delivery.dispatch.enabled=false"
+})
 class DeliveryLifecycleIntegrationTests extends AbstractMongoIntegrationTest {
 
 	@Autowired

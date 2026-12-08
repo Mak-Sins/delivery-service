@@ -51,6 +51,17 @@ public class MongoPersistenceConfiguration {
 					.on("status", Direction.ASC)
 					.on("requestedAt", Direction.ASC)
 					.named("delivery_city_status_requested_at_idx"));
+
+			IndexOperations dispatchIndexes = mongoTemplate.indexOps(SimulatorDispatchDocument.class);
+			dispatchIndexes.createIndex(new Index()
+					.on("status", Direction.ASC)
+					.on("nextAttemptAt", Direction.ASC)
+					.on("createdAt", Direction.ASC)
+					.named("simulator_dispatch_due_idx"));
+			dispatchIndexes.createIndex(new Index()
+					.on("status", Direction.ASC)
+					.on("leaseUntil", Direction.ASC)
+					.named("simulator_dispatch_lease_idx"));
 		};
 	}
 }

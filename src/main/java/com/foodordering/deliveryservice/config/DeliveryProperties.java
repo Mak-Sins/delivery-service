@@ -85,6 +85,6 @@ public record DeliveryProperties(
 		}
 	}
 
-	public record Dispatch(@Min(1) @Max(64) int workerConcurrency) {
+	public record Dispatch(boolean enabled, @Min(1) @Max(64) int workerConcurrency) {
 	}
 }

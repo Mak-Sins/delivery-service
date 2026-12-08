@@ -28,6 +28,7 @@ class DeliveryPropertiesTests {
 					"delivery.retry.max-attempts=5",
 					"delivery.retry.initial-backoff-millis=1000",
 					"delivery.retry.max-backoff-millis=30000",
+					"delivery.dispatch.enabled=false",
 					"delivery.dispatch.worker-concurrency=4",
 					"spring.rabbitmq.listener.simple.auto-startup=false");
 

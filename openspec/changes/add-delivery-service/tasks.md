@@ -24,7 +24,7 @@
 
 ## 5. Courier Simulator coordination
 
-- [ ] 5.1 Implement durable simulator-dispatch work and a bounded HTTP worker with finite timeouts and retry/backoff; verify simulator timeouts retry using unchanged assignment IDs and deadlines without holding RabbitMQ messages open.
+- [x] 5.1 Implement durable simulator-dispatch work and a bounded HTTP worker with finite timeouts and retry/backoff; verify simulator timeouts retry using unchanged assignment IDs and deadlines without holding RabbitMQ messages open.
 - [ ] 5.2 Implement the simulator snapshot and state/deadline HTTP APIs; verify tests cover state versions, idempotent schedule updates, active assignment recovery, and elapsed deadlines.
 - [ ] 5.3 Document internal endpoints, response codes, retry behavior, and environment configuration; verify the examples match controller tests.
 

@@ -36,7 +36,10 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
-@SpringBootTest(properties = "spring.rabbitmq.listener.simple.auto-startup=false")
+@SpringBootTest(properties = {
+		"spring.rabbitmq.listener.simple.auto-startup=false",
+		"delivery.dispatch.enabled=false"
+})
 class DeliveryAssignmentIntegrationTests extends AbstractMongoIntegrationTest {
 
 	private static final String ASSIGNMENT_ORDER_ID = "123e4567-e89b-12d3-a456-426614174010";
