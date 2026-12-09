@@ -130,6 +130,22 @@ class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
 	}
 
 	@Test
+	void elapsedTransitionScheduleCanAdvanceToTheNextPersistedDeadline() {
+		setDriverGreen("driver-02", 4);
+		Instant elapsedDeadline = Instant.now().minusSeconds(5).truncatedTo(ChronoUnit.MILLIS);
+		Instant nextDeadline = elapsedDeadline.plusSeconds(5);
+
+		assertThat(scheduleService.scheduleNextTransition("driver-02", 4, elapsedDeadline))
+				.isEqualTo(DriverTransitionScheduleOutcome.SCHEDULED);
+		assertThat(scheduleService.scheduleNextTransition("driver-02", 4, nextDeadline))
+				.isEqualTo(DriverTransitionScheduleOutcome.SCHEDULED);
+		assertThat(mongoTemplate.findById("driver-02", DriverDocument.class).nextTransitionAt())
+				.isEqualTo(nextDeadline);
+		assertThat(scheduleService.scheduleNextTransition("driver-02", 4, nextDeadline))
+				.isEqualTo(DriverTransitionScheduleOutcome.IDEMPOTENT_REPLAY);
+	}
+
+	@Test
 	void rejectsStaleAndAssignedDriverTransitionSchedules() {
 		setDriverGreen("driver-02", 5);
 		Instant scheduledAt = Instant.now().plusSeconds(60);

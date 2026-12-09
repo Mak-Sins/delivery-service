@@ -174,8 +174,8 @@ class CourierSimulatorApiIntegrationTests extends AbstractMongoIntegrationTest {
 						"PUT",
 						"/internal/v1/drivers/driver-02/simulation-deadline",
 						objectMapper.writeValueAsString(new DeadlineBody(0, scheduledDeadline.plusSeconds(1)))),
-				409,
-				"CONFLICTING_SCHEDULE");
+				200,
+				"SCHEDULED");
 
 		JsonNode snapshot = objectMapper.readTree(
 				send("GET", "/internal/v1/courier/snapshot", null).body());
@@ -184,7 +184,7 @@ class CourierSimulatorApiIntegrationTests extends AbstractMongoIntegrationTest {
 				.isEqualTo(transitionDeadline);
 		assertThat(Instant.parse(findBy(snapshot.path("drivers"), "driverId", "driver-02")
 						.path("nextTransitionAt").asText()))
-				.isEqualTo(scheduledDeadline);
+				.isEqualTo(scheduledDeadline.plusSeconds(1));
 	}
 
 	@Test

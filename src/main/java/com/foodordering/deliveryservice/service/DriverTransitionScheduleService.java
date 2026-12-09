@@ -41,9 +41,8 @@ public class DriverTransitionScheduleService {
 			return validation;
 		}
 		if (driver.nextTransitionAt() != null) {
-			return driver.nextTransitionAt().equals(persistedTransitionAt)
-					? DriverTransitionScheduleOutcome.IDEMPOTENT_REPLAY
-					: DriverTransitionScheduleOutcome.CONFLICTING_SCHEDULE;
+			return scheduleExistingDeadline(
+					driver, expectedStateVersion, persistedTransitionAt);
 		}
 
 		DriverDocument scheduledDriver = mongoTemplate.findAndModify(
@@ -65,12 +64,38 @@ public class DriverTransitionScheduleService {
 			return validation;
 		}
 		if (currentDriver.nextTransitionAt() != null) {
-			return currentDriver.nextTransitionAt().equals(persistedTransitionAt)
-					? DriverTransitionScheduleOutcome.IDEMPOTENT_REPLAY
-					: DriverTransitionScheduleOutcome.CONFLICTING_SCHEDULE;
+			return scheduleExistingDeadline(
+					currentDriver, expectedStateVersion, persistedTransitionAt);
 		}
 		throw new TransientDataAccessResourceException(
 				"Driver transition schedule changed during its conditional update.");
+	}
+
+	private DriverTransitionScheduleOutcome scheduleExistingDeadline(
+			DriverDocument driver,
+			long expectedStateVersion,
+			Instant persistedTransitionAt) {
+		Instant existingDeadline = driver.nextTransitionAt();
+		if (existingDeadline.equals(persistedTransitionAt)) {
+			return DriverTransitionScheduleOutcome.IDEMPOTENT_REPLAY;
+		}
+		if (existingDeadline.isAfter(Instant.now())
+				|| !persistedTransitionAt.isAfter(existingDeadline)) {
+			return DriverTransitionScheduleOutcome.CONFLICTING_SCHEDULE;
+		}
+
+		DriverDocument replacedDriver = mongoTemplate.findAndModify(
+				Query.query(Criteria.where("_id").is(driver.id())
+								.and("stateVersion").is(expectedStateVersion)
+								.and("state").in(DriverState.RED, DriverState.GREEN)
+								.and("activeAssignmentId").is(null)
+								.and("nextTransitionAt").is(existingDeadline)),
+				new Update().set("nextTransitionAt", persistedTransitionAt),
+				FindAndModifyOptions.options().returnNew(true),
+				DriverDocument.class);
+		return replacedDriver != null
+				? DriverTransitionScheduleOutcome.SCHEDULED
+				: DriverTransitionScheduleOutcome.CONFLICTING_SCHEDULE;
 	}
 
 	private static DriverTransitionScheduleOutcome validateCurrentDriver(
