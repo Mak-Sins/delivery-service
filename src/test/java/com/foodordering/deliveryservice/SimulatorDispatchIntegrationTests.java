@@ -28,6 +28,8 @@ import com.sun.net.httpserver.HttpServer;
 import tools.jackson.databind.ObjectMapper;
 
 import com.rabbitmq.client.Channel;
+import io.micrometer.core.instrument.MeterRegistry;
+
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,6 +72,9 @@ class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
 
 	@Autowired
 	private ObjectMapper objectMapper;
+
+	@Autowired
+	private MeterRegistry meterRegistry;
 
 	private RequestRecorder recorder;
 
@@ -141,6 +146,12 @@ class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
 						delivery.orderId(),
 						delivery.assignedDriverId(),
 						delivery.completionDueAt()));
+		assertThat(meterRegistry.get("delivery.simulator.dispatch")
+						.tag("outcome", "accepted")
+						.counter()
+						.count())
+				.isGreaterThan(0);
+		assertThat(meterRegistry.get("delivery.simulator.http").timer().count()).isGreaterThanOrEqualTo(2);
 	}
 
 	@Test
@@ -163,6 +174,11 @@ class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
 		assertThat(exhausted.attemptCount()).isEqualTo(2);
 		assertThat(exhausted.lastError()).isEqualTo("HTTP_STATUS_503");
 		assertThat(delivery.status()).isEqualTo(DeliveryStatus.ASSIGNED);
+		assertThat(meterRegistry.get("delivery.simulator.dispatch")
+						.tag("outcome", "rejected")
+						.counter()
+						.count())
+				.isGreaterThanOrEqualTo(2);
 	}
 
 	private SimulatorDispatchDocument awaitDispatchedWork(String assignmentId) throws InterruptedException {

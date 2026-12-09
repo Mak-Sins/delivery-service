@@ -30,9 +30,9 @@
 
 ## 6. Observability and container packaging
 
-- [ ] 6.1 Add health/readiness and Prometheus metrics for event intake, delivery states, driver states, assignment work, HTTP outcomes, and latency; verify the metrics endpoint responds and labels contain no order, driver, or assignment IDs.
-- [ ] 6.2 Add a non-root multi-stage Java 21 Dockerfile and `.dockerignore`; verify the image builds and the container becomes healthy with valid external dependencies configured.
-- [ ] 6.3 Document local service configuration and the external platform/order-service prerequisites; verify the documented startup and health-check steps work.
+- [x] 6.1 Add health/readiness and Prometheus metrics for event intake, delivery states, driver states, assignment work, HTTP outcomes, and latency; verify the metrics endpoint responds and labels contain no order, driver, or assignment IDs.
+- [x] 6.2 Add a non-root multi-stage Java 21 Dockerfile and `.dockerignore`; verify the image builds and the container becomes healthy with valid external dependencies configured.
+- [x] 6.3 Document local service configuration and the external platform/order-service prerequisites; verify the documented startup and health-check steps work.
 
 ## Workflow follow-up
 

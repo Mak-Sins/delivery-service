@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import com.foodordering.deliveryservice.config.DeliveryProperties;
+import com.foodordering.deliveryservice.observability.DeliveryMetrics;
 import com.foodordering.deliveryservice.messaging.ConfirmedRabbitPublisher;
 import com.foodordering.deliveryservice.messaging.DeliveryRequestedEventDecoder;
 import com.foodordering.deliveryservice.messaging.DeliveryRequestedListener;
@@ -82,6 +83,9 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 
 	@Autowired
 	private DeliveryProperties properties;
+
+	@Autowired
+	private DeliveryMetrics metrics;
 
 	@Autowired
 	private MongoTemplate mongoTemplate;
@@ -321,7 +325,8 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 				failingService,
 				mock(DeliveryAssignmentService.class),
 				publisher,
-				properties);
+				properties,
+				metrics);
 		Channel channel = mock(Channel.class);
 
 		failingListener.receive(message(validEvent(), 43L), channel);

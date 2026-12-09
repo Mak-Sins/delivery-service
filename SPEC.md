@@ -2,9 +2,10 @@
 
 ## Status
 
-Implementation is in progress. This document describes the Delivery Service
-contract; the internal HTTP API and runtime configuration sections reflect the
-current application implementation.
+Implementation of this repository's scoped Delivery Service is complete.
+Platform and Order Service integration remain workflow follow-ups. This
+document describes the service contract; the internal HTTP API and runtime
+configuration sections reflect the current application implementation.
 
 ## Purpose
 
@@ -386,15 +387,20 @@ longer `GREEN`.
 
 ## Observability and packaging
 
-- Expose Spring Boot health/readiness endpoints and Prometheus metrics.
-- Include metrics for event intake outcomes, pending/assigned/completed
-  deliveries, driver counts by state, assignment attempts, simulator HTTP
-  outcomes, and processing latency. Do not use order, driver, or assignment
-  IDs as metric labels.
+- Expose Spring Boot health/readiness endpoints and Prometheus metrics at
+  `/actuator/prometheus`.
+- The Prometheus registry reports event-intake outcomes and processing
+  latency, delivery counts by lifecycle state, driver counts by state,
+  simulator-dispatch work by status, simulator HTTP outcomes, and request
+  latency. Outcome and state labels have bounded values; order, driver, and
+  assignment IDs are never metric labels.
 - Add a Dockerfile and `.dockerignore` in this repository. Run the application
   as a non-root user.
 - The platform repository owns Docker Compose integration, MongoDB
   configuration, RabbitMQ topology, and the Prometheus scrape target.
+
+See [README.md](./README.md) for local startup, health checks, container
+commands, and platform/order-service prerequisites.
 
 ## Acceptance criteria
 

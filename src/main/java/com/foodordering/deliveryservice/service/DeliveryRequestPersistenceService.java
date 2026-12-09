@@ -26,23 +26,25 @@ public class DeliveryRequestPersistenceService {
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 	}
 
-	public void persist(DeliveryRequestedEvent event) {
+	public boolean persist(DeliveryRequestedEvent event) {
 		DeliveryDocument byEventId = findByEventId(event.eventId());
 		if (byEventId != null) {
 			ensureEquivalentEvent(byEventId, event);
-			return;
+			return false;
 		}
 
 		DeliveryDocument byOrderId = findByOrderId(event.orderId());
 		if (byOrderId != null) {
 			ensureEquivalentAddress(byOrderId, event);
-			return;
+			return false;
 		}
 
 		try {
 			transactionTemplate.executeWithoutResult(status -> mongoTemplate.insert(newDelivery(event)));
+			return true;
 		} catch (DuplicateKeyException exception) {
 			resolveDuplicateKey(event, exception);
+			return false;
 		}
 	}
 

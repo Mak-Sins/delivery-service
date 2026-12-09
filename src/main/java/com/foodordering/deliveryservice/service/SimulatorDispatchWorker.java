@@ -5,11 +5,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
 import com.foodordering.deliveryservice.config.DeliveryProperties;
+import com.foodordering.deliveryservice.observability.DeliveryMetrics;
+import com.foodordering.deliveryservice.observability.DeliveryMetrics.DispatchOutcome;
 import com.foodordering.deliveryservice.persistence.SimulatorDispatchDocument;
 import com.foodordering.deliveryservice.persistence.SimulatorDispatchStatus;
 
@@ -49,18 +52,21 @@ public class SimulatorDispatchWorker {
 	private final HttpClient httpClient;
 	private final ObjectMapper objectMapper;
 	private final TaskExecutor executor;
+	private final DeliveryMetrics metrics;
 
 	public SimulatorDispatchWorker(
 			MongoTemplate mongoTemplate,
 			DeliveryProperties properties,
 			HttpClient simulatorDispatchHttpClient,
 			ObjectMapper objectMapper,
-			@Qualifier("simulatorDispatchExecutor") TaskExecutor executor) {
+			@Qualifier("simulatorDispatchExecutor") TaskExecutor executor,
+			DeliveryMetrics metrics) {
 		this.mongoTemplate = mongoTemplate;
 		this.properties = properties;
 		this.httpClient = simulatorDispatchHttpClient;
 		this.objectMapper = objectMapper;
 		this.executor = executor;
+		this.metrics = metrics;
 	}
 
 	@Scheduled(fixedDelay = SCHEDULER_POLL_MILLIS)
@@ -80,6 +86,7 @@ public class SimulatorDispatchWorker {
 			return;
 		}
 
+		long requestStartedAt = 0;
 		try {
 			byte[] body = objectMapper.writeValueAsBytes(new SimulatorAssignmentRequest(
 					work.id(),
@@ -91,19 +98,30 @@ public class SimulatorDispatchWorker {
 					.header("Content-Type", "application/json")
 					.POST(HttpRequest.BodyPublishers.ofByteArray(body))
 					.build();
+			requestStartedAt = System.nanoTime();
 			HttpResponse<Void> response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
 			if (response.statusCode() != 202) {
+				metrics.recordSimulatorDispatch(DispatchOutcome.REJECTED);
 				recordFailure(work, "HTTP_STATUS_" + response.statusCode());
 				return;
 			}
+			metrics.recordSimulatorDispatch(DispatchOutcome.ACCEPTED);
 			markDispatched(work);
 		} catch (JacksonException exception) {
+			metrics.recordSimulatorDispatch(DispatchOutcome.SERIALIZATION_ERROR);
 			recordFailure(work, "REQUEST_SERIALIZATION_FAILED");
 		} catch (IOException exception) {
+			metrics.recordSimulatorDispatch(
+					exception instanceof HttpTimeoutException ? DispatchOutcome.TIMEOUT : DispatchOutcome.IO_ERROR);
 			recordFailure(work, exception.getClass().getSimpleName());
 		} catch (InterruptedException exception) {
 			Thread.currentThread().interrupt();
+			metrics.recordSimulatorDispatch(DispatchOutcome.INTERRUPTED);
 			LOGGER.warn("Simulator dispatch was interrupted; its lease will allow recovery after restart.");
+		} finally {
+			if (requestStartedAt != 0) {
+				metrics.recordSimulatorHttpDuration(Duration.ofNanos(System.nanoTime() - requestStartedAt));
+			}
 		}
 	}
 
