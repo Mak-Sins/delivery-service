@@ -98,6 +98,9 @@ class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
 				.web(WebApplicationType.NONE)
 				.run(
 						"--delivery.mongodb.uri=" + MONGODB.getReplicaSetUrl(),
+						"--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+						"--spring.datasource.username=" + POSTGRES.getUsername(),
+						"--spring.datasource.password=" + POSTGRES.getPassword(),
 						"--delivery.dispatch.enabled=false",
 						"--spring.rabbitmq.listener.simple.auto-startup=false")) {
 			MongoTemplate restartedMongoTemplate = restartedContext.getBean(MongoTemplate.class);

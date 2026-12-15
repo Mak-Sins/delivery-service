@@ -2,8 +2,8 @@
 
 ## 1. PostgreSQL Schema and Configuration
 
-- [ ] 1.1 Add PostgreSQL, JDBC, and Flyway configuration and make readiness depend on the Delivery database; verify startup and unavailable-database behavior with focused tests.
-- [ ] 1.2 Create Flyway migrations for deliveries, drivers, simulator-dispatch work, and driver-transition records, including required keys and indexes; verify schema creation and constraint behavior against PostgreSQL.
+- [x] 1.1 Add PostgreSQL, JDBC, and Flyway configuration and make readiness depend on the Delivery database; verify startup and unavailable-database behavior with focused tests.
+- [x] 1.2 Create Flyway migrations for deliveries, drivers, simulator-dispatch work, and driver-transition records, including required keys and indexes; verify schema creation and constraint behavior against PostgreSQL.
 
 ## 2. Relational Persistence and Transactions
 

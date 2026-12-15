@@ -3,6 +3,10 @@ spring:
     name: delivery-service
   mongodb:
     uri: ${delivery.mongodb.uri}
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
   rabbitmq:
     host: ${delivery.rabbitmq.host}
     port: ${delivery.rabbitmq.port}
@@ -59,7 +63,9 @@ management:
         liveness:
           include: livenessState
         readiness:
-          include: readinessState
+          include:
+            - readinessState
+            - db
       show-details: never
   endpoints:
     web:
