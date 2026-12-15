@@ -27,6 +27,7 @@ class DeliveryPostgresSchemaIntegrationTests extends AbstractPostgresIntegration
 		jdbcTemplate.update("UPDATE drivers SET state = 'GREEN', active_assignment_id = NULL");
 		jdbcTemplate.update("DELETE FROM simulator_dispatch");
 		jdbcTemplate.update("DELETE FROM driver_transitions");
+		jdbcTemplate.update("DELETE FROM driver_daily_completions");
 		jdbcTemplate.update("DELETE FROM deliveries");
 		jdbcTemplate.update("DELETE FROM drivers");
 	}
@@ -37,8 +38,11 @@ class DeliveryPostgresSchemaIntegrationTests extends AbstractPostgresIntegration
 				SELECT COUNT(*)
 				FROM information_schema.tables
 				WHERE table_schema = current_schema()
-				  AND table_name IN ('deliveries', 'drivers', 'simulator_dispatch', 'driver_transitions')
-				""", Integer.class)).isEqualTo(4);
+				  AND table_name IN (
+				      'deliveries', 'drivers', 'simulator_dispatch', 'driver_transitions',
+				      'driver_daily_completions'
+				  )
+				""", Integer.class)).isEqualTo(5);
 	}
 
 	@Test

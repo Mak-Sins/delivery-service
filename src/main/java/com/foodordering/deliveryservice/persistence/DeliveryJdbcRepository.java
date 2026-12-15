@@ -4,6 +4,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -400,6 +401,17 @@ public class DeliveryJdbcRepository {
 				deliveryId,
 				assignmentId,
 				driverId);
+	}
+
+	public int incrementDriverDailyCompletionCount(String driverId, LocalDate completionDate) {
+		return jdbcTemplate.update("""
+				INSERT INTO driver_daily_completions (driver_id, completion_date, completed_count)
+				VALUES (?, ?, 1)
+				ON CONFLICT (driver_id, completion_date)
+				DO UPDATE SET completed_count = driver_daily_completions.completed_count + 1
+				""",
+				driverId,
+				completionDate);
 	}
 
 	public List<DriverDocument> findAllDrivers() {

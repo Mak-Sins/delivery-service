@@ -29,6 +29,7 @@ final class DeliveryTestData {
 				""", timestamp(now), timestamp(now.plusSeconds(30)));
 		jdbcTemplate.update("DELETE FROM simulator_dispatch");
 		jdbcTemplate.update("DELETE FROM driver_transitions");
+		jdbcTemplate.update("DELETE FROM driver_daily_completions");
 		jdbcTemplate.update("DELETE FROM deliveries");
 	}
 

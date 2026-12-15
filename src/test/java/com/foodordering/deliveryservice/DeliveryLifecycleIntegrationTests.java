@@ -1,6 +1,8 @@
 package com.foodordering.deliveryservice;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 
 import com.foodordering.deliveryservice.persistence.DeliveryAddress;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
@@ -19,9 +21,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(properties = {
 		"spring.rabbitmq.listener.simple.auto-startup=false",
@@ -172,8 +176,12 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 				"event-pending-after-completion",
 				Instant.parse("2026-12-08T09:00:00Z"));
 		setDriver("driver-01", DriverState.YELLOW, 11, "assignment-completion");
+		Instant completedAt = Instant.parse("2026-12-15T23:30:00Z");
 
-		assertThat(deliveryCompletionService.complete("assignment-completion"))
+		assertThat(deliveryCompletionService.complete(
+				"assignment-completion",
+				"completion-event",
+				completedAt))
 				.isEqualTo(DeliveryCompletionOutcome.COMPLETED);
 
 		DeliveryDocument completed = findDelivery("order-completion");
@@ -184,12 +192,62 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 		assertThat(driver.state()).isEqualTo(DriverState.YELLOW);
 		assertThat(driver.stateVersion()).isEqualTo(13);
 		assertThat(driver.activeAssignmentId()).isEqualTo(nextDelivery.assignmentId());
+		assertThat(dailyCompletionCount("driver-01", completedAt)).isEqualTo(1);
 
-		assertThat(deliveryCompletionService.complete("assignment-completion"))
+		assertThat(deliveryCompletionService.complete(
+				"assignment-completion",
+				"completion-event",
+				completedAt))
 				.isEqualTo(DeliveryCompletionOutcome.ALREADY_COMPLETED);
+		assertThat(deliveryCompletionService.complete(
+				"assignment-completion",
+				"conflicting-completion-event",
+				completedAt.plusMillis(1)))
+				.isEqualTo(DeliveryCompletionOutcome.CONFLICTING_REPLAY);
 		assertThat(findDelivery("order-completion").status()).isEqualTo(DeliveryStatus.COMPLETED);
 		assertThat(repository.findDriverById("driver-01").activeAssignmentId())
 				.isEqualTo(nextDelivery.assignmentId());
+		assertThat(dailyCompletionCount("driver-01", completedAt)).isEqualTo(1);
+	}
+
+	@Test
+	void rollsBackDeliveryDriverAndDailyCountWhenAggregateWriteFails() {
+		createAssignedDelivery("order-rollback", "event-rollback", "assignment-rollback", "driver-01");
+		setDriver("driver-01", DriverState.YELLOW, 11, "assignment-rollback");
+		Instant completedAt = Instant.parse("2026-12-15T23:30:00Z");
+
+		try {
+			jdbcTemplate.execute("""
+					CREATE FUNCTION reject_daily_completion_write() RETURNS trigger
+					LANGUAGE plpgsql
+					AS $$
+					BEGIN
+					    RAISE EXCEPTION 'forced daily completion write failure';
+					END;
+					$$
+					""");
+			jdbcTemplate.execute("""
+					CREATE TRIGGER reject_daily_completion_write
+					BEFORE INSERT OR UPDATE ON driver_daily_completions
+					FOR EACH ROW EXECUTE FUNCTION reject_daily_completion_write()
+					""");
+
+			assertThatThrownBy(() -> deliveryCompletionService.complete(
+					"assignment-rollback",
+					"completion-event-rollback",
+					completedAt))
+					.isInstanceOf(DataAccessException.class);
+
+			assertThat(findDelivery("order-rollback").status()).isEqualTo(DeliveryStatus.ASSIGNED);
+			DriverDocument driver = repository.findDriverById("driver-01");
+			assertThat(driver.state()).isEqualTo(DriverState.YELLOW);
+			assertThat(driver.activeAssignmentId()).isEqualTo("assignment-rollback");
+			assertThat(dailyCompletionCount("driver-01", completedAt)).isZero();
+		} finally {
+			jdbcTemplate.execute(
+					"DROP TRIGGER IF EXISTS reject_daily_completion_write ON driver_daily_completions");
+			jdbcTemplate.execute("DROP FUNCTION IF EXISTS reject_daily_completion_write()");
+		}
 	}
 
 	@Test
@@ -244,5 +302,17 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 				Instant.parse("2026-12-08T08:00:00Z"),
 				null,
 				activeAssignmentId);
+	}
+
+	private long dailyCompletionCount(String driverId, Instant completedAt) {
+		LocalDate completionDate = completedAt.atZone(ZoneId.of("Europe/Belgrade")).toLocalDate();
+		return jdbcTemplate.queryForObject("""
+				SELECT COALESCE(MAX(completed_count), 0)::bigint
+				FROM driver_daily_completions
+				WHERE driver_id = ? AND completion_date = ?
+				""",
+				Long.class,
+				driverId,
+				completionDate);
 	}
 }

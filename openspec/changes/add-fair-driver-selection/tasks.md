@@ -2,8 +2,8 @@
 
 ## 1. Daily Completion Persistence
 
-- [ ] 1.1 Add a Flyway migration for the per-driver, per-Europe/Belgrade-date completion aggregate and backfill the current business date from existing COMPLETED deliveries; verify schema and backfill behavior with PostgreSQL migration integration tests.
-- [ ] 1.2 Update the completion transaction to increment the aggregate only when an assignment first becomes COMPLETED; verify duplicate/conflicting callback and transaction rollback cases do not double-count or leave partial state.
+- [x] 1.1 Add a Flyway migration for the per-driver, per-Europe/Belgrade-date completion aggregate and backfill the current business date from existing COMPLETED deliveries; verify schema and backfill behavior with PostgreSQL migration integration tests.
+- [x] 1.2 Update the completion transaction to increment the aggregate only when an assignment first becomes COMPLETED; verify duplicate/conflicting callback and transaction rollback cases do not double-count or leave partial state.
 
 ## 2. Fair Driver Selection
 

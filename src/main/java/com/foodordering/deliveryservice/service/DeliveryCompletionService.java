@@ -1,6 +1,8 @@
 package com.foodordering.deliveryservice.service;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
@@ -17,6 +19,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class DeliveryCompletionService {
+
+	private static final ZoneId BUSINESS_TIME_ZONE = ZoneId.of("Europe/Belgrade");
 
 	private final DeliveryJdbcRepository repository;
 	private final TransactionTemplate transactionTemplate;
@@ -107,6 +111,12 @@ public class DeliveryCompletionService {
 				completedAt) != 1) {
 			throw new TransientDataAccessResourceException(
 					"Delivery assignment changed while its completion was being applied.");
+		}
+
+		LocalDate completionDate = completedAt.atZone(BUSINESS_TIME_ZONE).toLocalDate();
+		if (repository.incrementDriverDailyCompletionCount(driver.id(), completionDate) != 1) {
+			throw new TransientDataAccessResourceException(
+					"Driver daily completion count changed while its delivery was being completed.");
 		}
 
 		return DeliveryCompletionOutcome.COMPLETED;
