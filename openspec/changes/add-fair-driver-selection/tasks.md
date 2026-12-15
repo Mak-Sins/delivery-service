@@ -7,8 +7,8 @@
 
 ## 2. Fair Driver Selection
 
-- [ ] 2.1 Update eligible-driver selection to filter by delivery city, GREEN state, and no active assignment, then order by today's completion count, time entered GREEN, and driver ID; verify count, timezone, tie-break, city, and availability cases in PostgreSQL integration tests.
-- [ ] 2.2 Preserve atomic driver reservation, oldest-pending-delivery ordering, and `SKIP LOCKED` behavior under concurrent requests; verify only one assignment can reserve a driver and unassigned deliveries remain PENDING.
+- [x] 2.1 Update eligible-driver selection to filter by delivery city, GREEN state, and no active assignment, then order by today's completion count, time entered GREEN, and driver ID; verify count, timezone, tie-break, city, and availability cases in PostgreSQL integration tests.
+- [x] 2.2 Preserve atomic driver reservation, oldest-pending-delivery ordering, and `SKIP LOCKED` behavior under concurrent requests; verify only one assignment can reserve a driver and unassigned deliveries remain PENDING.
 
 ## 3. End-to-End Verification
 

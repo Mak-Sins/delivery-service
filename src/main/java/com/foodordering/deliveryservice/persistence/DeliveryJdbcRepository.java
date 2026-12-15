@@ -129,12 +129,18 @@ public class DeliveryJdbcRepository {
 
 	public DriverDocument findAvailableDriverForUpdate(String city) {
 		return queryOne("""
-				SELECT *
-				FROM drivers
-				WHERE city = ? AND state = 'GREEN' AND active_assignment_id IS NULL
-				ORDER BY driver_id
+				SELECT d.*
+				FROM drivers d
+				LEFT JOIN driver_daily_completions daily
+				  ON daily.driver_id = d.driver_id
+				 AND daily.completion_date =
+				     (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Belgrade')::date
+				WHERE d.city = ?
+				  AND d.state = 'GREEN'
+				  AND d.active_assignment_id IS NULL
+				ORDER BY COALESCE(daily.completed_count, 0), d.state_changed_at, d.driver_id
 				LIMIT 1
-				FOR UPDATE SKIP LOCKED
+				FOR UPDATE OF d SKIP LOCKED
 				""", DRIVER_ROW_MAPPER, city);
 	}
 

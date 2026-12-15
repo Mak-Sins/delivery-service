@@ -1,6 +1,8 @@
 package com.foodordering.deliveryservice;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -106,6 +108,72 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 	}
 
 	@Test
+	void choosesDriverWithFewestCompletionsForCurrentBusinessDate() {
+		Instant requestedAt = Instant.now();
+		DeliveryTestData.createPendingDelivery(
+				repository, "order-fair-count", "event-fair-count", "Beograd", requestedAt);
+
+		setDriverGreen("driver-01", 7);
+		setDriverGreen("driver-02", 8);
+		setDriverGreen("driver-03", 9);
+		setDriverGreen("driver-04", 10);
+		setDriverGreen("driver-05", 11);
+		insertDailyCompletionCount("driver-01", businessDate(), 2);
+		insertDailyCompletionCount("driver-02", businessDate(), 1);
+		insertDailyCompletionCount("driver-03", businessDate().minusDays(1), 8);
+
+		DeliveryTestData.createAssignedDelivery(
+				repository, "order-busy-driver", "event-busy-driver", "assignment-busy-driver", "driver-04");
+		DeliveryTestData.setDriver(
+				jdbcTemplate,
+				"driver-04",
+				DriverState.YELLOW,
+				11,
+				Instant.now(),
+				Instant.now().plusSeconds(30),
+				"assignment-busy-driver");
+
+		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isTrue();
+
+		assertThat(repository.findDeliveryByOrderId("order-fair-count").assignedDriverId())
+				.isEqualTo("driver-03");
+		assertThat(repository.findDeliveryByOrderId("order-busy-driver").status())
+				.isEqualTo(DeliveryStatus.ASSIGNED);
+		assertThat(repository.findDriverById("driver-05").state()).isEqualTo(DriverState.GREEN);
+	}
+
+	@Test
+	void breaksEqualCompletionCountsByGreenDurationThenDriverId() {
+		Instant requestedAt = Instant.now();
+		DeliveryTestData.createPendingDelivery(
+				repository, "order-fair-tie-1", "event-fair-tie-1", "Beograd", requestedAt);
+		DeliveryTestData.createPendingDelivery(
+				repository, "order-fair-tie-2", "event-fair-tie-2", "Beograd", requestedAt.plusSeconds(1));
+		DeliveryTestData.createPendingDelivery(
+				repository, "order-fair-tie-3", "event-fair-tie-3", "Beograd", requestedAt.plusSeconds(2));
+
+		Instant oldestAvailability = Instant.now().minusSeconds(7200);
+		Instant tiedAvailability = Instant.now().minusSeconds(3600);
+		setDriverGreenAt("driver-01", 7, tiedAvailability);
+		setDriverGreenAt("driver-02", 8, tiedAvailability);
+		setDriverGreenAt("driver-03", 9, oldestAvailability);
+		setDriverGreenAt("driver-04", 10, tiedAvailability);
+		for (String driverId : List.of("driver-01", "driver-02", "driver-03", "driver-04")) {
+			insertDailyCompletionCount(driverId, businessDate(), 1);
+		}
+
+		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isTrue();
+		assertThat(repository.findDeliveryByOrderId("order-fair-tie-1").assignedDriverId())
+				.isEqualTo("driver-03");
+		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isTrue();
+		assertThat(repository.findDeliveryByOrderId("order-fair-tie-2").assignedDriverId())
+				.isEqualTo("driver-01");
+		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isTrue();
+		assertThat(repository.findDeliveryByOrderId("order-fair-tie-3").assignedDriverId())
+				.isEqualTo("driver-02");
+	}
+
+	@Test
 	void assignsAnIncomingRequestBeforeAcknowledgingIt() throws Exception {
 		setDriverGreen("driver-01", 2);
 		Channel channel = mock(Channel.class);
@@ -153,8 +221,14 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 		List<DeliveryDocument> assigned = repository.findActiveAssignments();
 		assertThat(assigned).hasSize(1);
 		assertThat(assigned.get(0).assignedDriverId()).isEqualTo("driver-01");
-		assertThat(repository.findDeliveryByOrderId("order-concurrent-1").status())
-				.isNotEqualTo(repository.findDeliveryByOrderId("order-concurrent-2").status());
+		assertThat(List.of(
+				repository.findDeliveryByOrderId("order-concurrent-1"),
+				repository.findDeliveryByOrderId("order-concurrent-2")))
+				.anySatisfy(delivery -> assertThat(delivery.status()).isEqualTo(DeliveryStatus.PENDING));
+		assertThat(List.of(
+				repository.findDeliveryByOrderId("order-concurrent-1"),
+				repository.findDeliveryByOrderId("order-concurrent-2")))
+				.anySatisfy(delivery -> assertThat(delivery.status()).isEqualTo(DeliveryStatus.ASSIGNED));
 
 		DriverDocument driver = repository.findDriverById("driver-01");
 		assertThat(driver.state()).isEqualTo(DriverState.YELLOW);
@@ -206,14 +280,32 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 	}
 
 	private void setDriverGreen(String driverId, long stateVersion) {
+		setDriverGreenAt(driverId, stateVersion, Instant.parse("2026-12-08T09:00:00Z"));
+	}
+
+	private void setDriverGreenAt(String driverId, long stateVersion, Instant stateChangedAt) {
 		DeliveryTestData.setDriver(
 				jdbcTemplate,
 				driverId,
 				DriverState.GREEN,
 				stateVersion,
-				Instant.parse("2026-12-08T09:00:00Z"),
-				Instant.parse("2026-12-08T09:01:00Z"),
+				stateChangedAt,
+				stateChangedAt.plusSeconds(60),
 				null);
+	}
+
+	private void insertDailyCompletionCount(String driverId, LocalDate completionDate, long count) {
+		jdbcTemplate.update("""
+				INSERT INTO driver_daily_completions (driver_id, completion_date, completed_count)
+				VALUES (?, ?, ?)
+				""",
+				driverId,
+				completionDate,
+				count);
+	}
+
+	private static LocalDate businessDate() {
+		return LocalDate.now(ZoneId.of("Europe/Belgrade"));
 	}
 
 	private static Message deliveryRequestMessage(long deliveryTag) {
