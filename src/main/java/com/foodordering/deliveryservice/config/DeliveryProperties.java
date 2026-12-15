@@ -15,24 +15,11 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties(prefix = "delivery")
 public record DeliveryProperties(
-		@Valid @NotNull Mongo mongodb,
 		@Valid @NotNull RabbitMq rabbitmq,
 		@Valid @NotNull Simulator simulator,
 		@Valid @NotNull Timeouts timeouts,
 		@Valid @NotNull Retry retry,
 		@Valid @NotNull Dispatch dispatch) {
-
-	public record Mongo(@NotNull URI uri) {
-
-		@AssertTrue(message = "delivery.mongodb.uri must use mongodb or mongodb+srv and include a host")
-		public boolean isSupportedUri() {
-			return uri != null
-					&& ("mongodb".equalsIgnoreCase(uri.getScheme())
-							|| "mongodb+srv".equalsIgnoreCase(uri.getScheme()))
-					&& uri.getHost() != null
-					&& !uri.getHost().isBlank();
-		}
-	}
 
 	public record RabbitMq(
 			@NotBlank String host,

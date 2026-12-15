@@ -4,16 +4,12 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
 import com.foodordering.deliveryservice.persistence.DriverState;
 import com.foodordering.deliveryservice.persistence.DriverTransitionDocument;
 
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.data.mongodb.core.FindAndModifyOptions;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -21,15 +17,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class DriverTransitionService {
 
-	private final MongoTemplate mongoTemplate;
+	private final DeliveryJdbcRepository repository;
 	private final TransactionTemplate transactionTemplate;
 	private final DeliveryAssignmentService assignmentService;
 
 	public DriverTransitionService(
-			MongoTemplate mongoTemplate,
+			DeliveryJdbcRepository repository,
 			PlatformTransactionManager transactionManager,
 			DeliveryAssignmentService assignmentService) {
-		this.mongoTemplate = mongoTemplate;
+		this.repository = repository;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 		this.assignmentService = assignmentService;
 	}
@@ -98,9 +94,7 @@ public class DriverTransitionService {
 					persistedOccurredAt,
 					persistedNextTransitionAt));
 		} catch (DuplicateKeyException exception) {
-			DriverTransitionDocument existing = mongoTemplate.findById(
-					transitionId,
-					DriverTransitionDocument.class);
+			DriverTransitionDocument existing = repository.findTransitionById(transitionId);
 			if (existing == null) {
 				throw exception;
 			}
@@ -119,7 +113,7 @@ public class DriverTransitionService {
 		if ((outcome == DriverTransitionOutcome.APPLIED
 				|| outcome == DriverTransitionOutcome.IDEMPOTENT_REPLAY)
 				&& targetState == DriverState.GREEN) {
-			DriverDocument driver = mongoTemplate.findById(driverId, DriverDocument.class);
+			DriverDocument driver = repository.findDriverById(driverId);
 			if (driver != null && driver.state() == DriverState.GREEN) {
 				assignmentService.assignNextPendingDelivery(driver.city());
 			}
@@ -135,9 +129,7 @@ public class DriverTransitionService {
 			DriverState targetState,
 			Instant occurredAt,
 			Instant nextTransitionAt) {
-		DriverTransitionDocument existing = mongoTemplate.findById(
-				transitionId,
-				DriverTransitionDocument.class);
+		DriverTransitionDocument existing = repository.findTransitionById(transitionId);
 		if (existing != null) {
 			return isEquivalent(
 					existing,
@@ -151,9 +143,22 @@ public class DriverTransitionService {
 					: DriverTransitionOutcome.CONFLICTING_REPLAY;
 		}
 
-		DriverDocument driver = mongoTemplate.findById(driverId, DriverDocument.class);
+		DriverDocument driver = repository.findDriverByIdForUpdate(driverId);
 		if (driver == null) {
 			return DriverTransitionOutcome.UNKNOWN_DRIVER;
+		}
+		existing = repository.findTransitionById(transitionId);
+		if (existing != null) {
+			return isEquivalent(
+					existing,
+					driverId,
+					expectedState,
+					expectedStateVersion,
+					targetState,
+					occurredAt,
+					nextTransitionAt)
+					? DriverTransitionOutcome.IDEMPOTENT_REPLAY
+					: DriverTransitionOutcome.CONFLICTING_REPLAY;
 		}
 		if (driver.stateVersion() != expectedStateVersion) {
 			return DriverTransitionOutcome.STALE;
@@ -165,28 +170,17 @@ public class DriverTransitionService {
 			return DriverTransitionOutcome.REJECTED;
 		}
 
-		Update update = new Update()
-				.set("state", targetState)
-				.inc("stateVersion", 1)
-				.set("stateChangedAt", occurredAt);
-		if (nextTransitionAt == null) {
-			update.unset("nextTransitionAt");
-		} else {
-			update.set("nextTransitionAt", nextTransitionAt);
-		}
-		DriverDocument updated = mongoTemplate.findAndModify(
-				Query.query(Criteria.where("_id").is(driverId)
-								.and("state").is(driver.state())
-								.and("stateVersion").is(expectedStateVersion)
-								.and("activeAssignmentId").is(null)),
-				update,
-				FindAndModifyOptions.options().returnNew(true),
-				DriverDocument.class);
-		if (updated == null) {
+		if (repository.applyDriverTransition(
+				driverId,
+				driver.state(),
+				expectedStateVersion,
+				targetState,
+				occurredAt,
+				nextTransitionAt) != 1) {
 			return DriverTransitionOutcome.STALE;
 		}
 
-		mongoTemplate.insert(new DriverTransitionDocument(
+		repository.insertTransition(new DriverTransitionDocument(
 				transitionId,
 				driverId,
 				expectedState,

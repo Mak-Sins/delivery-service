@@ -14,6 +14,7 @@ import com.foodordering.deliveryservice.messaging.DeliveryRequestedEventDecoder;
 import com.foodordering.deliveryservice.messaging.DeliveryRequestedListener;
 import com.foodordering.deliveryservice.messaging.InvalidDeliveryRequestedEventException;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DeliveryStatus;
 import com.foodordering.deliveryservice.service.DeliveryAssignmentService;
 import com.foodordering.deliveryservice.service.DeliveryRequestPersistenceService;
@@ -31,9 +32,7 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
@@ -58,7 +57,7 @@ import static org.mockito.Mockito.verify;
 		"spring.rabbitmq.listener.simple.auto-startup=false",
 		"delivery.dispatch.enabled=false"
 })
-class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegrationTest {
+class DeliveryRequestedListenerIntegrationTests extends AbstractPostgresIntegrationTest {
 
 	private static final String RABBITMQ_USER = "delivery-test";
 	private static final String RABBITMQ_PASSWORD = "delivery-test";
@@ -88,7 +87,10 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 	private DeliveryMetrics metrics;
 
 	@Autowired
-	private MongoTemplate mongoTemplate;
+	private DeliveryJdbcRepository repository;
+
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
 
 	@Autowired
 	private RabbitTemplate rabbitTemplate;
@@ -101,8 +103,6 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 
 	@DynamicPropertySource
 	public static void configureServices(DynamicPropertyRegistry registry) {
-		registry.add("delivery.mongodb.uri", MONGODB::getReplicaSetUrl);
-		registry.add("spring.mongodb.uri", MONGODB::getReplicaSetUrl);
 		registry.add("delivery.rabbitmq.host", RABBITMQ::getHost);
 		registry.add("delivery.rabbitmq.port", RABBITMQ::getFirstMappedPort);
 		registry.add("delivery.rabbitmq.username", () -> RABBITMQ_USER);
@@ -114,7 +114,7 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 		DeliveryProperties.Topology topology = properties.rabbitmq().topology();
 		rabbitAdmin.purgeQueue(topology.inputQueue(), true);
 		rabbitAdmin.purgeQueue(topology.deadLetterQueue(), true);
-		mongoTemplate.remove(new Query(), DeliveryDocument.class);
+		DeliveryTestData.clearWorkflowData(jdbcTemplate);
 	}
 
 	@Test
@@ -144,9 +144,7 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 		Channel channel = mock(Channel.class);
 		Message message = message(validEvent(), 41L);
 		doAnswer(invocation -> {
-			DeliveryDocument persisted = mongoTemplate.findOne(
-					Query.query(Criteria.where("orderId").is(ORDER_ID)),
-					DeliveryDocument.class);
+			DeliveryDocument persisted = repository.findDeliveryByOrderId(ORDER_ID);
 			assertThat(persisted).isNotNull();
 			assertThat(persisted.status()).isEqualTo(DeliveryStatus.PENDING);
 			return null;
@@ -155,7 +153,7 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 		listener.receive(message, channel);
 
 		verify(channel).basicAck(41L, false);
-		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+		assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isEqualTo(1);
 	}
 
 	@Test
@@ -164,14 +162,28 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 
 		Channel duplicateChannel = mock(Channel.class);
 		doAnswer(invocation -> {
-			assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+			assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isEqualTo(1);
 			return null;
 		}).when(duplicateChannel).basicAck(45L, false);
 
 		listener.receive(message(validEvent(), 45L), duplicateChannel);
 
 		verify(duplicateChannel).basicAck(45L, false);
-		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+		assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isEqualTo(1);
+	}
+
+	@Test
+	void acknowledgesRedeliveryWithSubMillisecondTimestampPrecision() throws Exception {
+		String event = validEvent().replace(
+				"2026-12-08T12:00:00Z",
+				"2026-12-08T12:00:00.123456789Z");
+		listener.receive(message(event, 441L), mock(Channel.class));
+
+		Channel duplicateChannel = mock(Channel.class);
+		listener.receive(message(event, 442L), duplicateChannel);
+
+		verify(duplicateChannel).basicAck(442L, false);
+		assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isEqualTo(1);
 	}
 
 	@Test
@@ -183,14 +195,14 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 
 		Channel duplicateChannel = mock(Channel.class);
 		doAnswer(invocation -> {
-			assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+			assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isEqualTo(1);
 			return null;
 		}).when(duplicateChannel).basicAck(47L, false);
 
 		listener.receive(message(equivalentEvent, 47L), duplicateChannel);
 
 		verify(duplicateChannel).basicAck(47L, false);
-		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+		assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isEqualTo(1);
 	}
 
 	@Test
@@ -214,7 +226,7 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 		listener.receive(message(conflictingEvent, 49L), conflictChannel);
 
 		verify(conflictChannel).basicAck(49L, false);
-		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+		assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isEqualTo(1);
 	}
 
 	@Test
@@ -234,7 +246,7 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 		listener.receive(message(conflictingEvent, 51L), conflictChannel);
 
 		verify(conflictChannel).basicAck(51L, false);
-		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).hasSize(1);
+		assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isEqualTo(1);
 	}
 
 	@Test
@@ -311,13 +323,13 @@ class DeliveryRequestedListenerIntegrationTests extends AbstractMongoIntegration
 		listener.receive(message, channel);
 
 		verify(channel).basicAck(42L, false);
-		assertThat(mongoTemplate.findAll(DeliveryDocument.class)).isEmpty();
+		assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isZero();
 	}
 
 	@Test
 	void requeuesWhenMongoPersistenceFailsWithoutAcknowledging() throws Exception {
 		DeliveryRequestPersistenceService failingService = mock(DeliveryRequestPersistenceService.class);
-		doThrow(new DataAccessResourceFailureException("MongoDB unavailable"))
+		doThrow(new DataAccessResourceFailureException("PostgreSQL unavailable"))
 				.when(failingService)
 				.persist(any());
 		DeliveryRequestedListener failingListener = new DeliveryRequestedListener(

@@ -2,11 +2,9 @@ package com.foodordering.deliveryservice.observability;
 
 import java.time.Duration;
 
-import com.foodordering.deliveryservice.persistence.DeliveryDocument;
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DeliveryStatus;
-import com.foodordering.deliveryservice.persistence.DriverDocument;
 import com.foodordering.deliveryservice.persistence.DriverState;
-import com.foodordering.deliveryservice.persistence.SimulatorDispatchDocument;
 import com.foodordering.deliveryservice.persistence.SimulatorDispatchStatus;
 
 import io.micrometer.core.instrument.Counter;
@@ -14,9 +12,6 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -24,11 +19,11 @@ public class DeliveryMetrics {
 
 	private final MeterRegistry meterRegistry;
 
-	public DeliveryMetrics(MeterRegistry meterRegistry, MongoTemplate mongoTemplate) {
+	public DeliveryMetrics(MeterRegistry meterRegistry, DeliveryJdbcRepository repository) {
 		this.meterRegistry = meterRegistry;
-		registerDeliveryGauges(mongoTemplate);
-		registerDriverGauges(mongoTemplate);
-		registerDispatchGauges(mongoTemplate);
+		registerDeliveryGauges(repository);
+		registerDriverGauges(repository);
+		registerDispatchGauges(repository);
 	}
 
 	public void recordEventIntake(EventOutcome outcome) {
@@ -57,40 +52,34 @@ public class DeliveryMetrics {
 				.record(duration);
 	}
 
-	private void registerDeliveryGauges(MongoTemplate mongoTemplate) {
+	private void registerDeliveryGauges(DeliveryJdbcRepository repository) {
 		for (DeliveryStatus status : DeliveryStatus.values()) {
 			Gauge.builder(
 							"delivery.delivery.state",
-							mongoTemplate,
-							template -> template.count(
-									Query.query(Criteria.where("status").is(status)),
-									DeliveryDocument.class))
+							repository,
+							store -> store.countDeliveries(status))
 					.tag("state", status.name())
 					.register(meterRegistry);
 		}
 	}
 
-	private void registerDriverGauges(MongoTemplate mongoTemplate) {
+	private void registerDriverGauges(DeliveryJdbcRepository repository) {
 		for (DriverState state : DriverState.values()) {
 			Gauge.builder(
 							"delivery.driver.state",
-							mongoTemplate,
-							template -> template.count(
-									Query.query(Criteria.where("state").is(state)),
-									DriverDocument.class))
+							repository,
+							store -> store.countDrivers(state))
 					.tag("state", state.name())
 					.register(meterRegistry);
 		}
 	}
 
-	private void registerDispatchGauges(MongoTemplate mongoTemplate) {
+	private void registerDispatchGauges(DeliveryJdbcRepository repository) {
 		for (SimulatorDispatchStatus status : SimulatorDispatchStatus.values()) {
 			Gauge.builder(
 							"delivery.assignment.work",
-							mongoTemplate,
-							template -> template.count(
-									Query.query(Criteria.where("status").is(status)),
-									SimulatorDispatchDocument.class))
+							repository,
+							store -> store.countDispatches(status))
 					.tag("state", status.name())
 					.register(meterRegistry);
 		}

@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import com.foodordering.deliveryservice.persistence.DeliveryAddress;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DeliveryStatus;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
 import com.foodordering.deliveryservice.persistence.DriverState;
@@ -37,10 +38,7 @@ import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -58,7 +56,7 @@ import static org.mockito.Mockito.verify;
 		"delivery.retry.initial-backoff-millis=50",
 		"delivery.retry.max-backoff-millis=50"
 })
-class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
+class SimulatorDispatchIntegrationTests extends AbstractPostgresIntegrationTest {
 
 	private static final AtomicReference<RequestRecorder> ACTIVE_RECORDER = new AtomicReference<>();
 	private static final ExecutorService HTTP_EXECUTOR = Executors.newCachedThreadPool();
@@ -68,7 +66,10 @@ class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
 	private DeliveryRequestedListener listener;
 
 	@Autowired
-	private MongoTemplate mongoTemplate;
+	private DeliveryJdbcRepository repository;
+
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
 
 	@Autowired
 	private ObjectMapper objectMapper;
@@ -80,8 +81,6 @@ class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
 
 	@DynamicPropertySource
 	public static void configureServices(DynamicPropertyRegistry registry) {
-		registry.add("delivery.mongodb.uri", MONGODB::getReplicaSetUrl);
-		registry.add("spring.mongodb.uri", MONGODB::getReplicaSetUrl);
 		registry.add("delivery.simulator.base-url", SimulatorDispatchIntegrationTests::simulatorBaseUrl);
 	}
 
@@ -89,18 +88,7 @@ class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
 	void resetDispatchData() {
 		recorder = new RequestRecorder(true, 202);
 		ACTIVE_RECORDER.set(recorder);
-		mongoTemplate.remove(new Query(), DeliveryDocument.class);
-		mongoTemplate.remove(new Query(), SimulatorDispatchDocument.class);
-		Instant now = Instant.now();
-		mongoTemplate.updateMulti(
-				new Query(),
-				new Update()
-						.set("state", DriverState.RED)
-						.set("stateVersion", 0L)
-						.set("stateChangedAt", now)
-						.set("nextTransitionAt", now.plusSeconds(30))
-						.unset("activeAssignmentId"),
-				DriverDocument.class);
+		DeliveryTestData.clearWorkflowData(jdbcTemplate);
 	}
 
 	@AfterAll
@@ -120,7 +108,7 @@ class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
 
 		verify(channel).basicAck(93L, false);
 		assertThat(receiveDuration).isLessThan(Duration.ofSeconds(1));
-		DeliveryDocument delivery = mongoTemplate.findAll(DeliveryDocument.class).get(0);
+		DeliveryDocument delivery = repository.findDeliveryByOrderId("123e4567-e89b-12d3-a456-426614174093");
 		try {
 			assertThat(recorder.firstRequest.await(5, TimeUnit.SECONDS)).isTrue();
 			assertThat(awaitPendingRetry(delivery.assignmentId())).isNotNull();
@@ -164,7 +152,7 @@ class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
 		listener.receive(deliveryRequestMessage(94L), channel);
 		verify(channel).basicAck(94L, false);
 
-		DeliveryDocument delivery = mongoTemplate.findAll(DeliveryDocument.class).get(0);
+		DeliveryDocument delivery = repository.findDeliveryByOrderId("123e4567-e89b-12d3-a456-426614174093");
 		assertThat(recorder.secondRequest.await(5, TimeUnit.SECONDS)).isTrue();
 		SimulatorDispatchDocument exhausted = awaitWorkStatus(
 				delivery.assignmentId(),
@@ -190,7 +178,7 @@ class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
 		long timeoutAt = System.nanoTime() + Duration.ofSeconds(5).toNanos();
 		SimulatorDispatchDocument work = null;
 		while (System.nanoTime() < timeoutAt) {
-			work = mongoTemplate.findById(assignmentId, SimulatorDispatchDocument.class);
+			work = repository.findDispatchById(assignmentId);
 			if (work != null && work.status() == status) {
 				return work;
 			}
@@ -203,7 +191,7 @@ class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
 		long timeoutAt = System.nanoTime() + Duration.ofSeconds(5).toNanos();
 		SimulatorDispatchDocument work = null;
 		while (System.nanoTime() < timeoutAt) {
-			work = mongoTemplate.findById(assignmentId, SimulatorDispatchDocument.class);
+			work = repository.findDispatchById(assignmentId);
 			if (work != null
 					&& work.status() == SimulatorDispatchStatus.PENDING
 					&& work.attemptCount() == 1) {
@@ -215,14 +203,14 @@ class SimulatorDispatchIntegrationTests extends AbstractMongoIntegrationTest {
 	}
 
 	private void setDriverGreen() {
-		mongoTemplate.updateFirst(
-				Query.query(Criteria.where("_id").is("driver-01")),
-				new Update()
-						.set("state", DriverState.GREEN)
-						.set("stateVersion", 3L)
-						.set("stateChangedAt", Instant.now())
-						.unset("nextTransitionAt"),
-				DriverDocument.class);
+		DeliveryTestData.setDriver(
+				jdbcTemplate,
+				"driver-01",
+				DriverState.GREEN,
+				3,
+				Instant.now(),
+				null,
+				null);
 	}
 
 	private static HttpServer startServer() {

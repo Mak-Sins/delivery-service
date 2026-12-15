@@ -1,0 +1,5 @@
+spring:
+  autoconfigure:
+    exclude: []
+  mongodb:
+    uri: ${MONGODB_URI}

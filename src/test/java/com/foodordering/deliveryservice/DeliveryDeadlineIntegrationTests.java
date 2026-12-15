@@ -3,9 +3,8 @@ package com.foodordering.deliveryservice;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
-import com.foodordering.deliveryservice.persistence.DeliveryAddress;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
-import com.foodordering.deliveryservice.persistence.DeliveryStatus;
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
 import com.foodordering.deliveryservice.persistence.DriverState;
 import com.foodordering.deliveryservice.service.DeliveryAssignmentService;
@@ -19,12 +18,7 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -32,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 		"spring.rabbitmq.listener.simple.auto-startup=false",
 		"delivery.dispatch.enabled=false"
 })
-class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
+class DeliveryDeadlineIntegrationTests extends AbstractPostgresIntegrationTest {
 
 	@Autowired
 	private DeliveryAssignmentService assignmentService;
@@ -41,45 +35,21 @@ class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
 	private DriverTransitionScheduleService scheduleService;
 
 	@Autowired
-	private MongoTemplate mongoTemplate;
+	private DeliveryJdbcRepository repository;
 
-	@DynamicPropertySource
-	public static void configureMongo(DynamicPropertyRegistry registry) {
-		registry.add("delivery.mongodb.uri", MONGODB::getReplicaSetUrl);
-		registry.add("spring.mongodb.uri", MONGODB::getReplicaSetUrl);
-	}
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
 
 	@BeforeEach
 	void resetDeadlineData() {
-		mongoTemplate.remove(new Query(), DeliveryDocument.class);
-		Instant now = Instant.now();
-		mongoTemplate.updateMulti(
-				new Query(),
-				new Update()
-						.set("state", DriverState.RED)
-						.set("stateVersion", 0L)
-						.set("stateChangedAt", now)
-						.set("nextTransitionAt", now.plusSeconds(30))
-						.unset("activeAssignmentId"),
-				DriverDocument.class);
+		DeliveryTestData.clearWorkflowData(jdbcTemplate);
 	}
 
 	@Test
 	void persistsAssignmentAndTransitionDeadlinesAcrossApplicationRestart() {
 		Instant requestedAt = Instant.now();
-		mongoTemplate.insert(new DeliveryDocument(
-				null,
-				"order-deadline-restart",
-				"event-deadline-restart",
-				null,
-				new DeliveryAddress("Beograd", "Teslina", 10),
-				DeliveryStatus.PENDING,
-				requestedAt,
-				null,
-				null,
-				null,
-				null,
-				null));
+		DeliveryTestData.createPendingDelivery(
+				repository, "order-deadline-restart", "event-deadline-restart", "Beograd", requestedAt);
 		setDriverGreen("driver-01", 3);
 		setDriverGreen("driver-02", 7);
 
@@ -88,8 +58,8 @@ class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
 		assertThat(scheduleService.scheduleNextTransition("driver-02", 7, transitionDueAt))
 				.isEqualTo(DriverTransitionScheduleOutcome.SCHEDULED);
 
-		DeliveryDocument assigned = findDelivery();
-		DriverDocument assignedDriver = mongoTemplate.findById("driver-01", DriverDocument.class);
+		DeliveryDocument assigned = repository.findDeliveryByOrderId("order-deadline-restart");
+		DriverDocument assignedDriver = repository.findDriverById("driver-01");
 		assertThat(assigned.completionDueAt())
 				.isBetween(assigned.assignedAt().plusSeconds(15), assigned.assignedAt().plusSeconds(40));
 		assertThat(assignedDriver.nextTransitionAt()).isEqualTo(assigned.completionDueAt());
@@ -97,18 +67,17 @@ class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
 		try (ConfigurableApplicationContext restartedContext = new SpringApplicationBuilder(DeliveryServiceApplication.class)
 				.web(WebApplicationType.NONE)
 				.run(
-						"--delivery.mongodb.uri=" + MONGODB.getReplicaSetUrl(),
 						"--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
 						"--spring.datasource.username=" + POSTGRES.getUsername(),
 						"--spring.datasource.password=" + POSTGRES.getPassword(),
 						"--delivery.dispatch.enabled=false",
 						"--spring.rabbitmq.listener.simple.auto-startup=false")) {
-			MongoTemplate restartedMongoTemplate = restartedContext.getBean(MongoTemplate.class);
-			DeliveryDocument reloadedDelivery = restartedMongoTemplate.findById(assigned.id(), DeliveryDocument.class);
-			DriverDocument reloadedAssignedDriver =
-					restartedMongoTemplate.findById("driver-01", DriverDocument.class);
-			DriverDocument reloadedScheduledDriver =
-					restartedMongoTemplate.findById("driver-02", DriverDocument.class);
+			DeliveryJdbcRepository restartedRepository =
+					restartedContext.getBean(DeliveryJdbcRepository.class);
+			DeliveryDocument reloadedDelivery =
+					restartedRepository.findDeliveryByAssignmentId(assigned.assignmentId());
+			DriverDocument reloadedAssignedDriver = restartedRepository.findDriverById("driver-01");
+			DriverDocument reloadedScheduledDriver = restartedRepository.findDriverById("driver-02");
 
 			assertThat(reloadedDelivery.completionDueAt()).isEqualTo(assigned.completionDueAt());
 			assertThat(reloadedAssignedDriver.nextTransitionAt()).isEqualTo(assigned.completionDueAt());
@@ -128,7 +97,7 @@ class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
 				.isEqualTo(DriverTransitionScheduleOutcome.IDEMPOTENT_REPLAY);
 		assertThat(scheduleService.scheduleNextTransition("driver-02", 4, scheduledAt.plusSeconds(5)))
 				.isEqualTo(DriverTransitionScheduleOutcome.CONFLICTING_SCHEDULE);
-		assertThat(mongoTemplate.findById("driver-02", DriverDocument.class).nextTransitionAt())
+		assertThat(repository.findDriverById("driver-02").nextTransitionAt())
 				.isEqualTo(scheduledAt.truncatedTo(ChronoUnit.MILLIS));
 	}
 
@@ -142,7 +111,7 @@ class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
 				.isEqualTo(DriverTransitionScheduleOutcome.SCHEDULED);
 		assertThat(scheduleService.scheduleNextTransition("driver-02", 4, nextDeadline))
 				.isEqualTo(DriverTransitionScheduleOutcome.SCHEDULED);
-		assertThat(mongoTemplate.findById("driver-02", DriverDocument.class).nextTransitionAt())
+		assertThat(repository.findDriverById("driver-02").nextTransitionAt())
 				.isEqualTo(nextDeadline);
 		assertThat(scheduleService.scheduleNextTransition("driver-02", 4, nextDeadline))
 				.isEqualTo(DriverTransitionScheduleOutcome.IDEMPOTENT_REPLAY);
@@ -156,31 +125,28 @@ class DeliveryDeadlineIntegrationTests extends AbstractMongoIntegrationTest {
 		assertThat(scheduleService.scheduleNextTransition("driver-02", 4, scheduledAt))
 				.isEqualTo(DriverTransitionScheduleOutcome.STALE);
 
-		mongoTemplate.updateFirst(
-				Query.query(Criteria.where("_id").is("driver-02")),
-				new Update()
-						.set("state", DriverState.YELLOW)
-						.set("activeAssignmentId", "active-assignment"),
-				DriverDocument.class);
+		DeliveryTestData.createAssignedDelivery(
+				repository, "order-active-assignment", "event-active-assignment", "active-assignment", "driver-02");
+		DeliveryTestData.setDriver(
+				jdbcTemplate,
+				"driver-02",
+				DriverState.YELLOW,
+				5,
+				Instant.now(),
+				null,
+				"active-assignment");
 		assertThat(scheduleService.scheduleNextTransition("driver-02", 5, scheduledAt))
 				.isEqualTo(DriverTransitionScheduleOutcome.REJECTED);
 	}
 
 	private void setDriverGreen(String driverId, long stateVersion) {
-		mongoTemplate.updateFirst(
-				Query.query(Criteria.where("_id").is(driverId)),
-				new Update()
-						.set("state", DriverState.GREEN)
-						.set("stateVersion", stateVersion)
-						.set("stateChangedAt", Instant.now())
-						.unset("nextTransitionAt")
-						.unset("activeAssignmentId"),
-				DriverDocument.class);
-	}
-
-	private DeliveryDocument findDelivery() {
-		return mongoTemplate.findOne(
-				Query.query(Criteria.where("orderId").is("order-deadline-restart")),
-				DeliveryDocument.class);
+		DeliveryTestData.setDriver(
+				jdbcTemplate,
+				driverId,
+				DriverState.GREEN,
+				stateVersion,
+				Instant.now(),
+				null,
+				null);
 	}
 }

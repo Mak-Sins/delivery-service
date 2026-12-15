@@ -6,24 +6,22 @@ import java.util.stream.Collectors;
 
 import com.foodordering.deliveryservice.persistence.DeliveryAddress;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DeliveryStatus;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
 import com.foodordering.deliveryservice.persistence.DriverSeeder;
 import com.foodordering.deliveryservice.persistence.DriverState;
+import com.foodordering.deliveryservice.persistence.SimulatorDispatchDocument;
+import com.foodordering.deliveryservice.persistence.SimulatorDispatchStatus;
 
-import org.bson.Document;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.dao.DuplicateKeyException;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.index.IndexInfo;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -34,16 +32,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 		"spring.rabbitmq.listener.simple.auto-startup=false",
 		"delivery.dispatch.enabled=false"
 })
-class DeliveryPersistenceIntegrationTests extends AbstractMongoIntegrationTest {
-
-	@DynamicPropertySource
-	public static void configureMongo(DynamicPropertyRegistry registry) {
-		registry.add("delivery.mongodb.uri", MONGODB::getReplicaSetUrl);
-		registry.add("spring.mongodb.uri", MONGODB::getReplicaSetUrl);
-	}
+class DeliveryPersistenceIntegrationTests extends AbstractPostgresIntegrationTest {
 
 	@Autowired
-	private MongoTemplate mongoTemplate;
+	private JdbcTemplate jdbcTemplate;
+
+	@Autowired
+	private DeliveryJdbcRepository repository;
 
 	@Autowired
 	private DriverSeeder driverSeeder;
@@ -51,66 +46,67 @@ class DeliveryPersistenceIntegrationTests extends AbstractMongoIntegrationTest {
 	@Autowired
 	private PlatformTransactionManager transactionManager;
 
+	@Autowired
+	private MeterRegistry meterRegistry;
+
 	@BeforeEach
-	void clearCollections() {
-		mongoTemplate.remove(new Query(), DeliveryDocument.class);
-		mongoTemplate.remove(Query.query(Criteria.where("_id").is("driver-transaction")), DriverDocument.class);
+	void clearWorkflowData() {
+		DeliveryTestData.clearWorkflowData(jdbcTemplate);
+		jdbcTemplate.update("DELETE FROM drivers WHERE driver_id = 'driver-transaction'");
 	}
 
 	@Test
-	void createsRequiredUniqueAndLookupIndexes() {
-		Map<String, IndexInfo> driverIndexes = mongoTemplate.indexOps(DriverDocument.class).getIndexInfo().stream()
-				.collect(Collectors.toMap(IndexInfo::getName, index -> index));
-		Map<String, IndexInfo> deliveryIndexes = mongoTemplate.indexOps(DeliveryDocument.class).getIndexInfo().stream()
-				.collect(Collectors.toMap(IndexInfo::getName, index -> index));
+	void relationalConstraintsRejectDuplicateDeliveryIdentities() {
+		DeliveryTestData.createPendingDelivery(
+				repository, "order-1", "event-1", "Beograd", Instant.now());
 
-		assertThat(driverIndexes).containsKey("driver_city_state_idx");
-		assertThat(deliveryIndexes).containsKeys(
-				"delivery_order_id_unique",
-				"delivery_event_id_unique",
-				"delivery_assignment_id_unique",
-				"delivery_city_status_requested_at_idx");
-		assertThat(deliveryIndexes.get("delivery_order_id_unique").isUnique()).isTrue();
-		assertThat(deliveryIndexes.get("delivery_event_id_unique").isUnique()).isTrue();
-		assertThat(deliveryIndexes.get("delivery_assignment_id_unique").isUnique()).isTrue();
-		assertThat(deliveryIndexes.get("delivery_assignment_id_unique").isSparse()).isTrue();
+		assertThatThrownBy(() -> DeliveryTestData.createPendingDelivery(
+				repository, "order-1", "event-2", "Beograd", Instant.now()))
+				.isInstanceOf(DataIntegrityViolationException.class);
+		assertThatThrownBy(() -> DeliveryTestData.createPendingDelivery(
+				repository, "order-2", "event-1", "Beograd", Instant.now()))
+				.isInstanceOf(DataIntegrityViolationException.class);
+		assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isEqualTo(1);
 	}
 
 	@Test
-	void uniqueIndexesRejectDuplicateOrderEventAndAssignmentIds() {
-		mongoTemplate.insert(delivery("order-1", "event-1", "assignment-1"));
-
-		assertThatThrownBy(() -> mongoTemplate.insert(delivery("order-1", "event-2", "assignment-2")))
-				.isInstanceOf(DuplicateKeyException.class);
-		assertThatThrownBy(() -> mongoTemplate.insert(delivery("order-2", "event-1", "assignment-2")))
-				.isInstanceOf(DuplicateKeyException.class);
-		assertThatThrownBy(() -> mongoTemplate.insert(delivery("order-2", "event-2", "assignment-1")))
-				.isInstanceOf(DuplicateKeyException.class);
-		mongoTemplate.insert(pendingDelivery("order-pending-1", "event-pending-1"));
-		mongoTemplate.insert(pendingDelivery("order-pending-2", "event-pending-2"));
-	}
-
-	@Test
-	void replicaSetTransactionRollsBackDriverAndDeliveryWritesTogether() {
-		Document hello = mongoTemplate.executeCommand(new Document("hello", 1));
-		assertThat(hello.getString("setName")).isNotBlank();
+	void postgresTransactionRollsBackDriverAndDeliveryWritesTogether() {
+		Instant now = Instant.now();
+		jdbcTemplate.update("""
+				INSERT INTO drivers (driver_id, city, state, state_version, state_changed_at)
+				VALUES ('driver-transaction', 'Beograd', 'RED', 0, ?)
+				""", java.sql.Timestamp.from(now));
 
 		TransactionTemplate transaction = new TransactionTemplate(transactionManager);
 		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
-			mongoTemplate.insert(driver("driver-transaction", "Beograd", DriverState.YELLOW));
-			mongoTemplate.insert(delivery("order-transaction", "event-transaction", "assignment-transaction"));
+			jdbcTemplate.update("""
+					UPDATE drivers
+					SET state = 'YELLOW', state_version = 1, active_assignment_id = 'assignment-transaction'
+					WHERE driver_id = 'driver-transaction'
+					""");
+			repository.insertDelivery(new DeliveryDocument(
+					"delivery-transaction",
+					"order-transaction",
+					"event-transaction",
+					"assignment-transaction",
+					new DeliveryAddress("Beograd", "Teslina", 10),
+					DeliveryStatus.ASSIGNED,
+					now,
+					now,
+					"driver-transaction",
+					now.plusSeconds(30),
+					null,
+					null));
 			throw new IllegalStateException("rollback transaction");
 		})).isInstanceOf(IllegalStateException.class).hasMessage("rollback transaction");
 
-		assertThat(mongoTemplate.findById("driver-transaction", DriverDocument.class)).isNull();
-		assertThat(mongoTemplate.findOne(
-				Query.query(Criteria.where("orderId").is("order-transaction")),
-				DeliveryDocument.class)).isNull();
+		assertThat(repository.findDriverById("driver-transaction").state()).isEqualTo(DriverState.RED);
+		assertThat(repository.findDeliveryByOrderId("order-transaction")).isNull();
 	}
 
 	@Test
-	void seedsTwentyDriversAndPreservesExistingStateAndDeadline() {
-		var seededDrivers = mongoTemplate.findAll(DriverDocument.class);
+	void seedsDriversAndPreservesExistingStateAndDeadline() {
+		var seededDrivers = repository.findAllDrivers();
 		assertThat(seededDrivers).hasSize(20);
 		assertThat(seededDrivers)
 				.allSatisfy(driver -> {
@@ -126,69 +122,104 @@ class DeliveryPersistenceIntegrationTests extends AbstractMongoIntegrationTest {
 						"Niš", 4L,
 						"Kragujevac", 4L,
 						"Subotica", 4L));
-		driverSeeder.run(new DefaultApplicationArguments());
-		assertThat(mongoTemplate.findAll(DriverDocument.class)).hasSize(20);
 
-		DriverDocument originalDriver = mongoTemplate.findById("driver-01", DriverDocument.class);
+		driverSeeder.run(new DefaultApplicationArguments());
+		assertThat(repository.findAllDrivers()).hasSize(20);
+
 		Instant changedAt = Instant.parse("2026-01-02T03:04:05Z");
 		Instant existingDeadline = Instant.parse("2026-01-02T03:05:05Z");
-		try {
-			mongoTemplate.save(new DriverDocument(
-					"driver-01",
-					"Beograd",
-					DriverState.GREEN,
-					7,
-					changedAt,
-					existingDeadline,
-					null));
-
-			driverSeeder.run(new DefaultApplicationArguments());
-
-			DriverDocument preservedDriver = mongoTemplate.findById("driver-01", DriverDocument.class);
-			assertThat(preservedDriver).isNotNull();
-			assertThat(preservedDriver.state()).isEqualTo(DriverState.GREEN);
-			assertThat(preservedDriver.stateVersion()).isEqualTo(7);
-			assertThat(preservedDriver.stateChangedAt()).isEqualTo(changedAt);
-			assertThat(preservedDriver.nextTransitionAt()).isEqualTo(existingDeadline);
-			assertThat(mongoTemplate.findAll(DriverDocument.class)).hasSize(20);
-		} finally {
-			mongoTemplate.save(originalDriver);
-		}
-	}
-
-	private static DeliveryDocument delivery(String orderId, String eventId, String assignmentId) {
-		return new DeliveryDocument(
-				null,
-				orderId,
-				eventId,
-				assignmentId,
-				new DeliveryAddress("Beograd", "Teslina", 17),
-				DeliveryStatus.ASSIGNED,
-				Instant.parse("2026-01-02T03:04:05Z"),
-				Instant.parse("2026-01-02T03:04:10Z"),
+		DeliveryTestData.setDriver(
+				jdbcTemplate,
 				"driver-01",
-				Instant.parse("2026-01-02T03:04:30Z"),
-				null,
+				DriverState.GREEN,
+				7,
+				changedAt,
+				existingDeadline,
 				null);
+
+		driverSeeder.run(new DefaultApplicationArguments());
+
+		DriverDocument preservedDriver = repository.findDriverById("driver-01");
+		assertThat(preservedDriver.state()).isEqualTo(DriverState.GREEN);
+		assertThat(preservedDriver.stateVersion()).isEqualTo(7);
+		assertThat(preservedDriver.stateChangedAt()).isEqualTo(changedAt);
+		assertThat(preservedDriver.nextTransitionAt()).isEqualTo(existingDeadline);
+		assertThat(repository.findAllDrivers()).hasSize(20);
 	}
 
-	private static DeliveryDocument pendingDelivery(String orderId, String eventId) {
-		return new DeliveryDocument(
+	@Test
+	void reclaimsExpiredDispatchLeaseAndFencesThePreviousWorker() {
+		Instant now = Instant.now();
+		DeliveryTestData.createAssignedDelivery(
+				repository, "order-expired-lease", "event-expired-lease", "assignment-expired-lease", "driver-01");
+		repository.insertDispatch(new SimulatorDispatchDocument(
+				"assignment-expired-lease",
+				"order-expired-lease",
+				"driver-01",
+				now.plusSeconds(30),
+				SimulatorDispatchStatus.IN_PROGRESS,
+				1,
+				now.minusSeconds(1),
+				now.minusMillis(1),
+				"expired-lease-token",
+				now.minusSeconds(5),
+				now.minusSeconds(1),
 				null,
-				orderId,
-				eventId,
-				null,
-				new DeliveryAddress("Beograd", "Teslina", 17),
-				DeliveryStatus.PENDING,
-				Instant.parse("2026-01-02T03:04:05Z"),
-				null,
-				null,
-				null,
-				null,
-				null);
+				"HTTP_TIMEOUT"));
+
+		SimulatorDispatchDocument reclaimed = repository.claimNextDispatch(
+				now,
+				now.plusSeconds(10),
+				"reclaimed-lease-token");
+
+		assertThat(reclaimed).isNotNull();
+		assertThat(reclaimed.status()).isEqualTo(SimulatorDispatchStatus.IN_PROGRESS);
+		assertThat(reclaimed.attemptCount()).isEqualTo(2);
+		assertThat(reclaimed.leaseToken()).isEqualTo("reclaimed-lease-token");
+		assertThat(repository.markDispatchDispatched(
+				new SimulatorDispatchDocument(
+						reclaimed.id(),
+						reclaimed.orderId(),
+						reclaimed.driverId(),
+						reclaimed.completionDueAt(),
+						reclaimed.status(),
+						reclaimed.attemptCount(),
+						reclaimed.nextAttemptAt(),
+						reclaimed.leaseUntil(),
+						"expired-lease-token",
+						reclaimed.createdAt(),
+						reclaimed.updatedAt(),
+						reclaimed.dispatchedAt(),
+						reclaimed.lastError()),
+				now)).isZero();
+		assertThat(repository.markDispatchDispatched(reclaimed, now)).isEqualTo(1);
+		assertThat(repository.findDispatchById(reclaimed.id()).status())
+				.isEqualTo(SimulatorDispatchStatus.DISPATCHED);
 	}
 
-	private static DriverDocument driver(String id, String city, DriverState state) {
-		return new DriverDocument(id, city, state, 0, Instant.now(), null, "assignment-transaction");
+	@Test
+	void driverStateMetricsReadCurrentPostgresCounts() {
+		assertThat(meterRegistry.get("delivery.driver.state")
+				.tag("state", "RED")
+				.gauge()
+				.value()).isEqualTo(20);
+
+		DeliveryTestData.setDriver(
+				jdbcTemplate,
+				"driver-01",
+				DriverState.GREEN,
+				4,
+				Instant.now(),
+				null,
+				null);
+
+		assertThat(meterRegistry.get("delivery.driver.state")
+				.tag("state", "RED")
+				.gauge()
+				.value()).isEqualTo(19);
+		assertThat(meterRegistry.get("delivery.driver.state")
+				.tag("state", "GREEN")
+				.gauge()
+				.value()).isEqualTo(1);
 	}
 }

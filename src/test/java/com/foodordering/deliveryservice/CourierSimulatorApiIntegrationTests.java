@@ -9,6 +9,7 @@ import java.time.temporal.ChronoUnit;
 
 import com.foodordering.deliveryservice.persistence.DeliveryAddress;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DeliveryStatus;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
 import com.foodordering.deliveryservice.persistence.DriverState;
@@ -22,12 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 				"spring.rabbitmq.listener.simple.auto-startup=false",
 				"delivery.dispatch.enabled=false"
 		})
-class CourierSimulatorApiIntegrationTests extends AbstractMongoIntegrationTest {
+class CourierSimulatorApiIntegrationTests extends AbstractPostgresIntegrationTest {
 
 	private final HttpClient httpClient = HttpClient.newHttpClient();
 
@@ -45,39 +41,25 @@ class CourierSimulatorApiIntegrationTests extends AbstractMongoIntegrationTest {
 	private int port;
 
 	@Autowired
-	private MongoTemplate mongoTemplate;
+	private DeliveryJdbcRepository repository;
+
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
 
 	@Autowired
 	private ObjectMapper objectMapper;
 
-	@DynamicPropertySource
-	public static void configureMongo(DynamicPropertyRegistry registry) {
-		registry.add("delivery.mongodb.uri", MONGODB::getReplicaSetUrl);
-		registry.add("spring.mongodb.uri", MONGODB::getReplicaSetUrl);
-	}
-
 	@BeforeEach
 	void resetSimulatorData() {
-		mongoTemplate.remove(new Query(), DeliveryDocument.class);
-		Instant now = Instant.now();
-		mongoTemplate.updateMulti(
-				new Query(),
-				new Update()
-						.set("state", DriverState.RED)
-						.set("stateVersion", 0L)
-						.set("stateChangedAt", now)
-						.unset("nextTransitionAt")
-						.unset("activeAssignmentId"),
-				DriverDocument.class);
-		mongoTemplate.remove(new Query(), DriverTransitionDocument.class);
+		DeliveryTestData.clearWorkflowData(jdbcTemplate);
+		jdbcTemplate.update("UPDATE drivers SET next_transition_at = NULL");
 	}
 
 	@Test
 	void snapshotRecoversDriverAndActiveAssignmentStateIncludingElapsedDeadlines() throws Exception {
 		Instant elapsedDeadline = Instant.now().minusSeconds(15).truncatedTo(ChronoUnit.MILLIS);
-		setDriver("driver-01", DriverState.YELLOW, 9, elapsedDeadline, "assignment-snapshot");
-		mongoTemplate.insert(new DeliveryDocument(
-				null,
+		repository.insertDelivery(new DeliveryDocument(
+				"delivery-snapshot",
 				"order-snapshot",
 				"event-snapshot",
 				"assignment-snapshot",
@@ -89,6 +71,7 @@ class CourierSimulatorApiIntegrationTests extends AbstractMongoIntegrationTest {
 				elapsedDeadline,
 				null,
 				null));
+		setDriver("driver-01", DriverState.YELLOW, 9, elapsedDeadline, "assignment-snapshot");
 
 		HttpResponse<String> response = send("GET", "/internal/v1/courier/snapshot", null);
 
@@ -190,9 +173,8 @@ class CourierSimulatorApiIntegrationTests extends AbstractMongoIntegrationTest {
 	@Test
 	void completionEndpointPersistsAndDeduplicatesSimulatorCallback() throws Exception {
 		Instant completedAt = Instant.now().minusSeconds(12).truncatedTo(ChronoUnit.MILLIS);
-		setDriver("driver-03", DriverState.YELLOW, 6, null, "assignment-complete-api");
-		mongoTemplate.insert(new DeliveryDocument(
-				null,
+		repository.insertDelivery(new DeliveryDocument(
+				"delivery-complete-api",
 				"order-complete-api",
 				"event-complete-api",
 				"assignment-complete-api",
@@ -204,6 +186,7 @@ class CourierSimulatorApiIntegrationTests extends AbstractMongoIntegrationTest {
 				Instant.now().plusSeconds(120),
 				null,
 				null));
+		setDriver("driver-03", DriverState.YELLOW, 6, null, "assignment-complete-api");
 		String body = objectMapper.writeValueAsString(new CompletionBody("completion-event-01", completedAt));
 
 		assertCommand(
@@ -222,13 +205,11 @@ class CourierSimulatorApiIntegrationTests extends AbstractMongoIntegrationTest {
 				409,
 				"CONFLICTING_REPLAY");
 
-		DeliveryDocument completed = mongoTemplate.findOne(
-				Query.query(Criteria.where("orderId").is("order-complete-api")),
-				DeliveryDocument.class);
+		DeliveryDocument completed = repository.findDeliveryByOrderId("order-complete-api");
 		assertThat(completed.status()).isEqualTo(DeliveryStatus.COMPLETED);
 		assertThat(completed.completionEventId()).isEqualTo("completion-event-01");
 		assertThat(completed.completedAt()).isEqualTo(completedAt);
-		DriverDocument driver = mongoTemplate.findById("driver-03", DriverDocument.class);
+		DriverDocument driver = repository.findDriverById("driver-03");
 		assertThat(driver.state()).isEqualTo(DriverState.GREEN);
 		assertThat(driver.stateVersion()).isEqualTo(7);
 	}
@@ -264,20 +245,14 @@ class CourierSimulatorApiIntegrationTests extends AbstractMongoIntegrationTest {
 			long stateVersion,
 			Instant nextTransitionAt,
 			String activeAssignmentId) {
-		Update update = new Update()
-				.set("state", state)
-				.set("stateVersion", stateVersion)
-				.set("stateChangedAt", Instant.now())
-				.set("activeAssignmentId", activeAssignmentId);
-		if (nextTransitionAt == null) {
-			update.unset("nextTransitionAt");
-		} else {
-			update.set("nextTransitionAt", nextTransitionAt);
-		}
-		mongoTemplate.updateFirst(
-				Query.query(Criteria.where("_id").is(driverId)),
-				update,
-				DriverDocument.class);
+		DeliveryTestData.setDriver(
+				jdbcTemplate,
+				driverId,
+				state,
+				stateVersion,
+				Instant.now(),
+				nextTransitionAt,
+				activeAssignmentId);
 	}
 
 	private record TransitionBody(

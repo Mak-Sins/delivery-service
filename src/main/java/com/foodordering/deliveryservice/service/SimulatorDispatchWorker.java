@@ -13,6 +13,7 @@ import java.util.UUID;
 import com.foodordering.deliveryservice.config.DeliveryProperties;
 import com.foodordering.deliveryservice.observability.DeliveryMetrics;
 import com.foodordering.deliveryservice.observability.DeliveryMetrics.DispatchOutcome;
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.SimulatorDispatchDocument;
 import com.foodordering.deliveryservice.persistence.SimulatorDispatchStatus;
 
@@ -25,12 +26,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
-import org.springframework.data.domain.Sort;
-import org.springframework.data.mongodb.core.FindAndModifyOptions;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -47,7 +42,7 @@ public class SimulatorDispatchWorker {
 	private static final long SCHEDULER_POLL_MILLIS = 250;
 	private static final long LEASE_BUFFER_MILLIS = 1000;
 
-	private final MongoTemplate mongoTemplate;
+	private final DeliveryJdbcRepository repository;
 	private final DeliveryProperties properties;
 	private final HttpClient httpClient;
 	private final ObjectMapper objectMapper;
@@ -55,13 +50,13 @@ public class SimulatorDispatchWorker {
 	private final DeliveryMetrics metrics;
 
 	public SimulatorDispatchWorker(
-			MongoTemplate mongoTemplate,
+			DeliveryJdbcRepository repository,
 			DeliveryProperties properties,
 			HttpClient simulatorDispatchHttpClient,
 			ObjectMapper objectMapper,
 			@Qualifier("simulatorDispatchExecutor") TaskExecutor executor,
 			DeliveryMetrics metrics) {
-		this.mongoTemplate = mongoTemplate;
+		this.repository = repository;
 		this.properties = properties;
 		this.httpClient = simulatorDispatchHttpClient;
 		this.objectMapper = objectMapper;
@@ -131,27 +126,10 @@ public class SimulatorDispatchWorker {
 				properties.timeouts().connectMillis()
 						+ properties.timeouts().responseMillis()
 						+ LEASE_BUFFER_MILLIS);
-		Criteria ready = new Criteria().andOperator(
-				Criteria.where("status").is(SimulatorDispatchStatus.PENDING),
-				Criteria.where("nextAttemptAt").lte(now));
-		Criteria expiredLease = new Criteria().andOperator(
-				Criteria.where("status").is(SimulatorDispatchStatus.IN_PROGRESS),
-				Criteria.where("leaseUntil").lte(now));
-		return mongoTemplate.findAndModify(
-				Query.query(new Criteria().orOperator(ready, expiredLease))
-						.with(Sort.by(
-								Sort.Order.asc("nextAttemptAt"),
-								Sort.Order.asc("createdAt"),
-								Sort.Order.asc("_id")))
-						.limit(1),
-				new Update()
-						.set("status", SimulatorDispatchStatus.IN_PROGRESS)
-						.inc("attemptCount", 1)
-						.set("leaseToken", UUID.randomUUID().toString())
-						.set("leaseUntil", now.plus(leaseDuration))
-						.set("updatedAt", now),
-				FindAndModifyOptions.options().returnNew(true),
-				SimulatorDispatchDocument.class);
+		return repository.claimNextDispatch(
+				now,
+				now.plus(leaseDuration),
+				UUID.randomUUID().toString());
 	}
 
 	private URI assignmentEndpoint() {
@@ -160,46 +138,23 @@ public class SimulatorDispatchWorker {
 
 	private void markDispatched(SimulatorDispatchDocument work) {
 		Instant now = Instant.now();
-		mongoTemplate.updateFirst(
-				leaseQuery(work),
-				new Update()
-						.set("status", SimulatorDispatchStatus.DISPATCHED)
-						.set("dispatchedAt", now)
-						.set("updatedAt", now)
-						.unset("leaseUntil")
-						.unset("leaseToken")
-						.unset("nextAttemptAt")
-						.unset("lastError"),
-				SimulatorDispatchDocument.class);
+		repository.markDispatchDispatched(work, now);
 	}
 
 	private void recordFailure(SimulatorDispatchDocument work, String reason) {
 		Instant now = Instant.now();
-		Update update = new Update()
-				.set("updatedAt", now)
-				.set("lastError", reason)
-				.unset("leaseUntil")
-				.unset("leaseToken");
 		boolean exhausted = work.attemptCount() >= properties.retry().maxAttempts();
-		if (exhausted) {
-			update.set("status", SimulatorDispatchStatus.EXHAUSTED)
-					.unset("nextAttemptAt");
-		} else {
-			update.set("status", SimulatorDispatchStatus.PENDING)
-					.set("nextAttemptAt", now.plusMillis(backoffMillis(work.attemptCount())));
-		}
-		mongoTemplate.updateFirst(leaseQuery(work), update, SimulatorDispatchDocument.class);
+		repository.recordDispatchFailure(
+				work,
+				exhausted ? SimulatorDispatchStatus.EXHAUSTED : SimulatorDispatchStatus.PENDING,
+				exhausted ? null : now.plusMillis(backoffMillis(work.attemptCount())),
+				now,
+				reason);
 		LOGGER.warn(
 				"Simulator dispatch failed (reason={}, attempt={}/{}).",
 				reason,
 				work.attemptCount(),
 				properties.retry().maxAttempts());
-	}
-
-	private Query leaseQuery(SimulatorDispatchDocument work) {
-		return Query.query(Criteria.where("_id").is(work.id())
-				.and("status").is(SimulatorDispatchStatus.IN_PROGRESS)
-				.and("leaseToken").is(work.leaseToken()));
 	}
 
 	private long backoffMillis(int attemptCount) {

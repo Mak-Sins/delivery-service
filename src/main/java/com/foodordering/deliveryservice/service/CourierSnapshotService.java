@@ -6,14 +6,10 @@ import java.util.Objects;
 import com.foodordering.deliveryservice.api.CourierSnapshotResponse;
 import com.foodordering.deliveryservice.api.CourierSnapshotResponse.ActiveAssignmentSnapshot;
 import com.foodordering.deliveryservice.api.CourierSnapshotResponse.DriverSnapshot;
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
-import com.foodordering.deliveryservice.persistence.DeliveryStatus;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
 
-import org.springframework.data.domain.Sort;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -21,22 +17,20 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class CourierSnapshotService {
 
-	private final MongoTemplate mongoTemplate;
+	private final DeliveryJdbcRepository repository;
 	private final TransactionTemplate transactionTemplate;
 
 	public CourierSnapshotService(
-			MongoTemplate mongoTemplate,
+			DeliveryJdbcRepository repository,
 			PlatformTransactionManager transactionManager) {
-		this.mongoTemplate = mongoTemplate;
+		this.repository = repository;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 		this.transactionTemplate.setReadOnly(true);
 	}
 
 	public CourierSnapshotResponse getSnapshot() {
 		return Objects.requireNonNull(transactionTemplate.execute(status -> {
-			List<DriverSnapshot> drivers = mongoTemplate.find(
-							new Query().with(Sort.by(Sort.Direction.ASC, "_id")),
-							DriverDocument.class)
+			List<DriverSnapshot> drivers = repository.findAllDrivers()
 					.stream()
 					.map(driver -> new DriverSnapshot(
 							driver.id(),
@@ -48,10 +42,7 @@ public class CourierSnapshotService {
 							driver.activeAssignmentId()))
 					.toList();
 
-			List<ActiveAssignmentSnapshot> activeAssignments = mongoTemplate.find(
-							Query.query(Criteria.where("status").is(DeliveryStatus.ASSIGNED))
-									.with(Sort.by(Sort.Direction.ASC, "_id")),
-							DeliveryDocument.class)
+			List<ActiveAssignmentSnapshot> activeAssignments = repository.findActiveAssignments()
 					.stream()
 					.map(CourierSnapshotService::toActiveAssignmentSnapshot)
 					.toList();

@@ -10,7 +10,6 @@ class DeliveryPropertiesTests {
 	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
 			.withUserConfiguration(DeliveryServiceApplication.class)
 			.withPropertyValues(
-					"delivery.mongodb.uri=mongodb://localhost:27017/delivery",
 					"delivery.rabbitmq.host=localhost",
 					"delivery.rabbitmq.port=5672",
 					"delivery.rabbitmq.username=guest",
@@ -43,13 +42,6 @@ class DeliveryPropertiesTests {
 	void invalidSimulatorUrlRejectsApplicationStartup() {
 		contextRunner
 				.withPropertyValues("delivery.simulator.base-url=ftp://localhost:8090")
-				.run(context -> assertThat(context).hasFailed());
-	}
-
-	@Test
-	void invalidMongoUriRejectsApplicationStartup() {
-		contextRunner
-				.withPropertyValues("delivery.mongodb.uri=http://localhost:27017/delivery")
 				.run(context -> assertThat(context).hasFailed());
 	}
 

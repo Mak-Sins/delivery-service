@@ -9,8 +9,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -19,16 +17,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 		"spring.rabbitmq.listener.simple.auto-startup=false",
 		"delivery.dispatch.enabled=false"
 })
-class DeliveryPostgresSchemaIntegrationTests extends AbstractMongoIntegrationTest {
+class DeliveryPostgresSchemaIntegrationTests extends AbstractPostgresIntegrationTest {
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
-
-	@DynamicPropertySource
-	static void configureMongo(DynamicPropertyRegistry registry) {
-		registry.add("delivery.mongodb.uri", MONGODB::getReplicaSetUrl);
-		registry.add("spring.mongodb.uri", MONGODB::getReplicaSetUrl);
-	}
 
 	@BeforeEach
 	void clearTables() {

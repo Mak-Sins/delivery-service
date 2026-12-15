@@ -7,8 +7,8 @@
 
 ## 2. Relational Persistence and Transactions
 
-- [ ] 2.1 Replace Mongo persistence for delivery intake, assignment, completion, and simulator-dispatch retries with JDBC transactions; verify duplicate-event, concurrent-assignment, retry-lease, and atomic-failure cases.
-- [ ] 2.2 Port driver transitions, transition scheduling, seeding, and persistence-backed metrics to PostgreSQL; verify idempotent transition replay, version conflicts, and that startup seeding does not overwrite existing driver state.
+- [x] 2.1 Replace Mongo persistence for delivery intake, assignment, completion, and simulator-dispatch retries with JDBC transactions; verify duplicate-event, concurrent-assignment, retry-lease, and atomic-failure cases.
+- [x] 2.2 Port driver transitions, transition scheduling, seeding, and persistence-backed metrics to PostgreSQL; verify idempotent transition replay, version conflicts, and that startup seeding does not overwrite existing driver state.
 
 ## 3. Offline Data Migration
 

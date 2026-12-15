@@ -4,24 +4,20 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
 import com.foodordering.deliveryservice.persistence.DriverState;
 
 import org.springframework.dao.TransientDataAccessResourceException;
-import org.springframework.data.mongodb.core.FindAndModifyOptions;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 
 @Service
 public class DriverTransitionScheduleService {
 
-	private final MongoTemplate mongoTemplate;
+	private final DeliveryJdbcRepository repository;
 
-	public DriverTransitionScheduleService(MongoTemplate mongoTemplate) {
-		this.mongoTemplate = mongoTemplate;
+	public DriverTransitionScheduleService(DeliveryJdbcRepository repository) {
+		this.repository = repository;
 	}
 
 	public DriverTransitionScheduleOutcome scheduleNextTransition(
@@ -35,7 +31,7 @@ public class DriverTransitionScheduleService {
 		}
 		Instant persistedTransitionAt = transitionAt.truncatedTo(ChronoUnit.MILLIS);
 
-		DriverDocument driver = mongoTemplate.findById(driverId, DriverDocument.class);
+		DriverDocument driver = repository.findDriverById(driverId);
 		DriverTransitionScheduleOutcome validation = validateCurrentDriver(driver, expectedStateVersion);
 		if (validation != null) {
 			return validation;
@@ -45,20 +41,11 @@ public class DriverTransitionScheduleService {
 					driver, expectedStateVersion, persistedTransitionAt);
 		}
 
-		DriverDocument scheduledDriver = mongoTemplate.findAndModify(
-				Query.query(Criteria.where("_id").is(driverId)
-								.and("stateVersion").is(expectedStateVersion)
-								.and("state").in(DriverState.RED, DriverState.GREEN)
-								.and("activeAssignmentId").is(null)
-								.and("nextTransitionAt").is(null)),
-				new Update().set("nextTransitionAt", persistedTransitionAt),
-				FindAndModifyOptions.options().returnNew(true),
-				DriverDocument.class);
-		if (scheduledDriver != null) {
+		if (repository.scheduleNextTransition(driverId, expectedStateVersion, persistedTransitionAt) == 1) {
 			return DriverTransitionScheduleOutcome.SCHEDULED;
 		}
 
-		DriverDocument currentDriver = mongoTemplate.findById(driverId, DriverDocument.class);
+		DriverDocument currentDriver = repository.findDriverById(driverId);
 		validation = validateCurrentDriver(currentDriver, expectedStateVersion);
 		if (validation != null) {
 			return validation;
@@ -84,16 +71,11 @@ public class DriverTransitionScheduleService {
 			return DriverTransitionScheduleOutcome.CONFLICTING_SCHEDULE;
 		}
 
-		DriverDocument replacedDriver = mongoTemplate.findAndModify(
-				Query.query(Criteria.where("_id").is(driver.id())
-								.and("stateVersion").is(expectedStateVersion)
-								.and("state").in(DriverState.RED, DriverState.GREEN)
-								.and("activeAssignmentId").is(null)
-								.and("nextTransitionAt").is(existingDeadline)),
-				new Update().set("nextTransitionAt", persistedTransitionAt),
-				FindAndModifyOptions.options().returnNew(true),
-				DriverDocument.class);
-		return replacedDriver != null
+		return repository.replaceTransitionDeadline(
+						driver.id(),
+						expectedStateVersion,
+						existingDeadline,
+						persistedTransitionAt) == 1
 				? DriverTransitionScheduleOutcome.SCHEDULED
 				: DriverTransitionScheduleOutcome.CONFLICTING_SCHEDULE;
 	}

@@ -15,8 +15,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -28,13 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 				"delivery.dispatch.enabled=false"
 		})
 @Import(DeliveryDatabaseReadinessTests.UnavailableDatabaseConfiguration.class)
-class DeliveryDatabaseReadinessTests extends AbstractMongoIntegrationTest {
-
-	@DynamicPropertySource
-	static void configureMongo(DynamicPropertyRegistry registry) {
-		registry.add("delivery.mongodb.uri", MONGODB::getReplicaSetUrl);
-		registry.add("spring.mongodb.uri", MONGODB::getReplicaSetUrl);
-	}
+class DeliveryDatabaseReadinessTests extends AbstractPostgresIntegrationTest {
 
 	@Value("${local.server.port}")
 	private int port;

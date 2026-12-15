@@ -1,28 +1,21 @@
 package com.foodordering.deliveryservice.service;
 
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
-import com.foodordering.deliveryservice.persistence.DeliveryStatus;
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
-import com.foodordering.deliveryservice.persistence.DriverState;
 import com.foodordering.deliveryservice.persistence.SimulatorDispatchDocument;
 import com.foodordering.deliveryservice.persistence.SimulatorDispatchStatus;
-import com.mongodb.MongoException;
 
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.TransientDataAccessResourceException;
-import org.springframework.data.domain.Sort;
-import org.springframework.data.mongodb.core.FindAndModifyOptions;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.stereotype.Service;
 
 @Service
 public class DeliveryAssignmentService {
@@ -31,13 +24,13 @@ public class DeliveryAssignmentService {
 	private static final long MIN_COMPLETION_SECONDS = 15;
 	private static final long MAX_COMPLETION_SECONDS = 40;
 
-	private final MongoTemplate mongoTemplate;
+	private final DeliveryJdbcRepository repository;
 	private final TransactionTemplate transactionTemplate;
 
 	public DeliveryAssignmentService(
-			MongoTemplate mongoTemplate,
+			DeliveryJdbcRepository repository,
 			PlatformTransactionManager transactionManager) {
-		this.mongoTemplate = mongoTemplate;
+		this.repository = repository;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 	}
 
@@ -63,14 +56,7 @@ public class DeliveryAssignmentService {
 	}
 
 	private boolean assignWithinTransaction(String city) {
-		DeliveryDocument pendingDelivery = mongoTemplate.findOne(
-				Query.query(Criteria.where("address.city").is(city)
-								.and("status").is(DeliveryStatus.PENDING))
-						.with(Sort.by(
-								Sort.Order.asc("requestedAt"),
-								Sort.Order.asc("_id")))
-						.limit(1),
-				DeliveryDocument.class);
+		DeliveryDocument pendingDelivery = repository.findPendingDeliveryForUpdate(city);
 		if (pendingDelivery == null) {
 			return false;
 		}
@@ -79,41 +65,24 @@ public class DeliveryAssignmentService {
 		Instant completionDueAt = assignedAt.plusSeconds(
 				ThreadLocalRandom.current().nextLong(MIN_COMPLETION_SECONDS, MAX_COMPLETION_SECONDS + 1));
 		String assignmentId = UUID.randomUUID().toString();
-		DriverDocument driver = mongoTemplate.findAndModify(
-				Query.query(Criteria.where("city").is(city)
-								.and("state").is(DriverState.GREEN)
-								.and("activeAssignmentId").is(null))
-						.with(Sort.by(Sort.Order.asc("_id"))),
-				new Update()
-						.set("state", DriverState.YELLOW)
-						.inc("stateVersion", 1)
-						.set("stateChangedAt", assignedAt)
-						.set("nextTransitionAt", completionDueAt)
-						.set("activeAssignmentId", assignmentId),
-				FindAndModifyOptions.options().returnNew(true),
-				DriverDocument.class);
+		DriverDocument driver = repository.findAvailableDriverForUpdate(city);
 		if (driver == null) {
 			return false;
 		}
 
-		DeliveryDocument assignedDelivery = mongoTemplate.findAndModify(
-				Query.query(Criteria.where("_id").is(pendingDelivery.id())
-								.and("status").is(DeliveryStatus.PENDING)),
-				new Update()
-						.set("status", DeliveryStatus.ASSIGNED)
-						.set("assignmentId", assignmentId)
-						.set("assignedAt", assignedAt)
-						.set("assignedDriverId", driver.id())
-						.set("completionDueAt", completionDueAt),
-				FindAndModifyOptions.options().returnNew(true),
-				DeliveryDocument.class);
-		if (assignedDelivery == null) {
+		if (repository.assignDriver(driver.id(), assignmentId, assignedAt, completionDueAt) != 1
+				|| repository.assignDelivery(
+						pendingDelivery.id(),
+						assignmentId,
+						assignedAt,
+						driver.id(),
+						completionDueAt) != 1) {
 			throw new AssignmentRaceException();
 		}
 
-		mongoTemplate.insert(new SimulatorDispatchDocument(
+		repository.insertDispatch(new SimulatorDispatchDocument(
 				assignmentId,
-				assignedDelivery.orderId(),
+				pendingDelivery.orderId(),
 				driver.id(),
 				completionDueAt,
 				SimulatorDispatchStatus.PENDING,
@@ -131,9 +100,9 @@ public class DeliveryAssignmentService {
 
 	private static boolean isTransientTransactionFailure(Throwable failure) {
 		for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-			if (cause instanceof MongoException mongoException
-					&& (mongoException.hasErrorLabel("TransientTransactionError")
-							|| mongoException.getCode() == 112)) {
+			if (cause instanceof SQLException sqlException
+					&& ("40001".equals(sqlException.getSQLState())
+							|| "40P01".equals(sqlException.getSQLState()))) {
 				return true;
 			}
 		}

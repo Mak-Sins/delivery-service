@@ -16,8 +16,6 @@ import org.springframework.amqp.core.MessageProperties;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -29,13 +27,7 @@ import static org.mockito.Mockito.verify;
 				"spring.rabbitmq.listener.simple.auto-startup=false",
 				"delivery.dispatch.enabled=false"
 		})
-class DeliveryHealthEndpointTests extends AbstractMongoIntegrationTest {
-
-	@DynamicPropertySource
-	public static void configureMongo(DynamicPropertyRegistry registry) {
-		registry.add("delivery.mongodb.uri", MONGODB::getReplicaSetUrl);
-		registry.add("spring.mongodb.uri", MONGODB::getReplicaSetUrl);
-	}
+class DeliveryHealthEndpointTests extends AbstractPostgresIntegrationTest {
 
 	@Value("${local.server.port}")
 	private int port;

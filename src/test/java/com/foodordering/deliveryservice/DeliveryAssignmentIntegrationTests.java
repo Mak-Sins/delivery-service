@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 import com.foodordering.deliveryservice.messaging.DeliveryRequestedListener;
 import com.foodordering.deliveryservice.persistence.DeliveryAddress;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
+import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DeliveryStatus;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
 import com.foodordering.deliveryservice.persistence.DriverState;
@@ -24,14 +25,11 @@ import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -40,7 +38,7 @@ import static org.mockito.Mockito.verify;
 		"spring.rabbitmq.listener.simple.auto-startup=false",
 		"delivery.dispatch.enabled=false"
 })
-class DeliveryAssignmentIntegrationTests extends AbstractMongoIntegrationTest {
+class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest {
 
 	private static final String ASSIGNMENT_ORDER_ID = "123e4567-e89b-12d3-a456-426614174010";
 
@@ -51,57 +49,53 @@ class DeliveryAssignmentIntegrationTests extends AbstractMongoIntegrationTest {
 	private DeliveryRequestedListener listener;
 
 	@Autowired
-	private MongoTemplate mongoTemplate;
+	private DeliveryJdbcRepository repository;
 
-	@DynamicPropertySource
-	public static void configureMongo(DynamicPropertyRegistry registry) {
-		registry.add("delivery.mongodb.uri", MONGODB::getReplicaSetUrl);
-		registry.add("spring.mongodb.uri", MONGODB::getReplicaSetUrl);
-	}
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
 
 	@BeforeEach
 	void clearDeliveries() {
-		mongoTemplate.remove(new Query(), DeliveryDocument.class);
-		resetDrivers();
+		DeliveryTestData.clearWorkflowData(jdbcTemplate);
 	}
 
 	@AfterEach
 	void restoreSeededDrivers() {
-		resetDrivers();
+		DeliveryTestData.clearWorkflowData(jdbcTemplate);
 	}
 
 	@Test
 	void leavesDeliveryPendingWhenOnlyAnotherCityHasGreenDrivers() {
-		createPendingDelivery("order-city-match", "event-city-match", "Beograd",
+		DeliveryTestData.createPendingDelivery(repository, "order-city-match", "event-city-match", "Beograd",
 				Instant.parse("2026-12-08T10:00:00Z"));
 		setDriverGreen("driver-05", 4);
 
 		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isFalse();
 
-		DeliveryDocument delivery = findDelivery("order-city-match");
+		DeliveryDocument delivery = repository.findDeliveryByOrderId("order-city-match");
 		assertThat(delivery.status()).isEqualTo(DeliveryStatus.PENDING);
-		DriverDocument unrelatedCityDriver = mongoTemplate.findById("driver-05", DriverDocument.class);
+		DriverDocument unrelatedCityDriver = repository.findDriverById("driver-05");
 		assertThat(unrelatedCityDriver.state()).isEqualTo(DriverState.GREEN);
 		assertThat(unrelatedCityDriver.activeAssignmentId()).isNull();
 	}
 
 	@Test
 	void assignsOldestPendingDeliveryWhenMatchingDriverBecomesGreen() {
-		createPendingDelivery("order-oldest", "event-oldest", "Beograd",
+		DeliveryTestData.createPendingDelivery(repository, "order-oldest", "event-oldest", "Beograd",
 				Instant.parse("2026-12-08T10:00:00Z"));
-		createPendingDelivery("order-newer", "event-newer", "Beograd",
+		DeliveryTestData.createPendingDelivery(repository, "order-newer", "event-newer", "Beograd",
 				Instant.parse("2026-12-08T10:01:00Z"));
 
 		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isFalse();
-		assertThat(findDelivery("order-oldest").status()).isEqualTo(DeliveryStatus.PENDING);
-		assertThat(findDelivery("order-newer").status()).isEqualTo(DeliveryStatus.PENDING);
+		assertThat(repository.findDeliveryByOrderId("order-oldest").status()).isEqualTo(DeliveryStatus.PENDING);
+		assertThat(repository.findDeliveryByOrderId("order-newer").status()).isEqualTo(DeliveryStatus.PENDING);
 
 		setDriverGreen("driver-01", 7);
 		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isTrue();
 
-		DeliveryDocument oldest = findDelivery("order-oldest");
-		DeliveryDocument newer = findDelivery("order-newer");
-		DriverDocument driver = mongoTemplate.findById("driver-01", DriverDocument.class);
+		DeliveryDocument oldest = repository.findDeliveryByOrderId("order-oldest");
+		DeliveryDocument newer = repository.findDeliveryByOrderId("order-newer");
+		DriverDocument driver = repository.findDriverById("driver-01");
 		assertThat(oldest.status()).isEqualTo(DeliveryStatus.ASSIGNED);
 		assertThat(oldest.assignedDriverId()).isEqualTo("driver-01");
 		assertThat(oldest.assignmentId()).isNotBlank();
@@ -116,8 +110,8 @@ class DeliveryAssignmentIntegrationTests extends AbstractMongoIntegrationTest {
 		setDriverGreen("driver-01", 2);
 		Channel channel = mock(Channel.class);
 		doAnswer(invocation -> {
-			DeliveryDocument delivery = findDelivery(ASSIGNMENT_ORDER_ID);
-			DriverDocument driver = mongoTemplate.findById("driver-01", DriverDocument.class);
+			DeliveryDocument delivery = repository.findDeliveryByOrderId(ASSIGNMENT_ORDER_ID);
+			DriverDocument driver = repository.findDriverById("driver-01");
 			assertThat(delivery.status()).isEqualTo(DeliveryStatus.ASSIGNED);
 			assertThat(driver.state()).isEqualTo(DriverState.YELLOW);
 			assertThat(driver.activeAssignmentId()).isEqualTo(delivery.assignmentId());
@@ -131,9 +125,9 @@ class DeliveryAssignmentIntegrationTests extends AbstractMongoIntegrationTest {
 
 	@Test
 	void concurrentClaimsCannotAssignOneDriverToTwoDeliveries() throws Exception {
-		createPendingDelivery("order-concurrent-1", "event-concurrent-1", "Beograd",
+		DeliveryTestData.createPendingDelivery(repository, "order-concurrent-1", "event-concurrent-1", "Beograd",
 				Instant.parse("2026-12-08T10:00:00Z"));
-		createPendingDelivery("order-concurrent-2", "event-concurrent-2", "Beograd",
+		DeliveryTestData.createPendingDelivery(repository, "order-concurrent-2", "event-concurrent-2", "Beograd",
 				Instant.parse("2026-12-08T10:01:00Z"));
 		setDriverGreen("driver-01", 0);
 
@@ -156,17 +150,51 @@ class DeliveryAssignmentIntegrationTests extends AbstractMongoIntegrationTest {
 			assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
 		}
 
-		List<DeliveryDocument> assigned = mongoTemplate.find(
-				Query.query(Criteria.where("status").is(DeliveryStatus.ASSIGNED)),
-				DeliveryDocument.class);
+		List<DeliveryDocument> assigned = repository.findActiveAssignments();
 		assertThat(assigned).hasSize(1);
 		assertThat(assigned.get(0).assignedDriverId()).isEqualTo("driver-01");
-		assertThat(findDelivery("order-concurrent-1").status())
-				.isNotEqualTo(findDelivery("order-concurrent-2").status());
+		assertThat(repository.findDeliveryByOrderId("order-concurrent-1").status())
+				.isNotEqualTo(repository.findDeliveryByOrderId("order-concurrent-2").status());
 
-		DriverDocument driver = mongoTemplate.findById("driver-01", DriverDocument.class);
+		DriverDocument driver = repository.findDriverById("driver-01");
 		assertThat(driver.state()).isEqualTo(DriverState.YELLOW);
 		assertThat(driver.activeAssignmentId()).isEqualTo(assigned.get(0).assignmentId());
+	}
+
+	@Test
+	void rollsBackDriverAndDeliveryWhenDispatchInsertFails() {
+		DeliveryTestData.createPendingDelivery(
+				repository, "order-rollback", "event-rollback", "Beograd", Instant.now());
+		setDriverGreen("driver-01", 0);
+		jdbcTemplate.execute("""
+				CREATE OR REPLACE FUNCTION fail_simulator_dispatch_insert()
+				RETURNS trigger AS $function$
+				BEGIN
+				    RAISE EXCEPTION 'injected dispatch insert failure';
+				END;
+				$function$ LANGUAGE plpgsql
+				""");
+		jdbcTemplate.execute("""
+				CREATE TRIGGER fail_simulator_dispatch_insert
+				BEFORE INSERT ON simulator_dispatch
+				FOR EACH ROW EXECUTE FUNCTION fail_simulator_dispatch_insert()
+				""");
+
+		try {
+			assertThatThrownBy(() -> assignmentService.assignNextPendingDelivery("Beograd"))
+					.isInstanceOf(DataAccessException.class);
+		} finally {
+			jdbcTemplate.execute("DROP TRIGGER IF EXISTS fail_simulator_dispatch_insert ON simulator_dispatch");
+			jdbcTemplate.execute("DROP FUNCTION IF EXISTS fail_simulator_dispatch_insert()");
+		}
+
+		assertThat(repository.findDeliveryByOrderId("order-rollback").status())
+				.isEqualTo(DeliveryStatus.PENDING);
+		DriverDocument driver = repository.findDriverById("driver-01");
+		assertThat(driver.state()).isEqualTo(DriverState.GREEN);
+		assertThat(driver.activeAssignmentId()).isNull();
+		assertThat(jdbcTemplate.queryForObject(
+				"SELECT COUNT(*) FROM simulator_dispatch", Long.class)).isZero();
 	}
 
 	private boolean assignWhenReleased(CountDownLatch ready, CountDownLatch start) throws InterruptedException {
@@ -177,51 +205,15 @@ class DeliveryAssignmentIntegrationTests extends AbstractMongoIntegrationTest {
 		return assignmentService.assignNextPendingDelivery("Beograd");
 	}
 
-	private void createPendingDelivery(String orderId, String eventId, String city, Instant requestedAt) {
-		mongoTemplate.insert(new DeliveryDocument(
-				null,
-				orderId,
-				eventId,
-				null,
-				new DeliveryAddress(city, "Teslina", 10),
-				DeliveryStatus.PENDING,
-				requestedAt,
-				null,
-				null,
-				null,
-				null,
-				null));
-	}
-
-	private DeliveryDocument findDelivery(String orderId) {
-		return mongoTemplate.findOne(
-				Query.query(Criteria.where("orderId").is(orderId)),
-				DeliveryDocument.class);
-	}
-
 	private void setDriverGreen(String driverId, long stateVersion) {
-		mongoTemplate.updateFirst(
-				Query.query(Criteria.where("_id").is(driverId)),
-				new Update()
-						.set("state", DriverState.GREEN)
-						.set("stateVersion", stateVersion)
-						.set("stateChangedAt", Instant.parse("2026-12-08T09:00:00Z"))
-						.set("nextTransitionAt", Instant.parse("2026-12-08T09:01:00Z"))
-						.unset("activeAssignmentId"),
-				DriverDocument.class);
-	}
-
-	private void resetDrivers() {
-		Instant now = Instant.now();
-		mongoTemplate.updateMulti(
-				new Query(),
-				new Update()
-						.set("state", DriverState.RED)
-						.set("stateVersion", 0L)
-						.set("stateChangedAt", now)
-						.set("nextTransitionAt", now.plusSeconds(30))
-						.unset("activeAssignmentId"),
-				DriverDocument.class);
+		DeliveryTestData.setDriver(
+				jdbcTemplate,
+				driverId,
+				DriverState.GREEN,
+				stateVersion,
+				Instant.parse("2026-12-08T09:00:00Z"),
+				Instant.parse("2026-12-08T09:01:00Z"),
+				null);
 	}
 
 	private static Message deliveryRequestMessage(long deliveryTag) {
