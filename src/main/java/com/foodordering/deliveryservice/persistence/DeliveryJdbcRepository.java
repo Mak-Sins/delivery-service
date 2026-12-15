@@ -33,6 +33,13 @@ public class DeliveryJdbcRepository {
 				eventId);
 	}
 
+	public DeliveryDocument findDeliveryById(String deliveryId) {
+		return queryOne(
+				"SELECT * FROM deliveries WHERE delivery_id = ?",
+				DELIVERY_ROW_MAPPER,
+				deliveryId);
+	}
+
 	public DeliveryDocument findDeliveryByOrderId(String orderId) {
 		return queryOne(
 				"SELECT * FROM deliveries WHERE order_id = ?",
@@ -101,6 +108,22 @@ public class DeliveryJdbcRepository {
 				"SELECT * FROM drivers WHERE driver_id = ? FOR UPDATE",
 				DRIVER_ROW_MAPPER,
 				driverId);
+	}
+
+	public int insertDriver(DriverDocument driver) {
+		return jdbcTemplate.update("""
+				INSERT INTO drivers (
+				    driver_id, city, state, state_version, state_changed_at,
+				    next_transition_at, active_assignment_id
+				) VALUES (?, ?, ?, ?, ?, ?, ?)
+				""",
+				driver.id(),
+				driver.city(),
+				driver.state().name(),
+				driver.stateVersion(),
+				timestamp(driver.stateChangedAt()),
+				timestamp(driver.nextTransitionAt()),
+				driver.activeAssignmentId());
 	}
 
 	public DriverDocument findAvailableDriverForUpdate(String city) {

@@ -1,5 +1,18 @@
 spring:
   autoconfigure:
     exclude: []
+  main:
+    web-application-type: none
+  rabbitmq:
+    dynamic: false
+    listener:
+      simple:
+        auto-startup: false
   mongodb:
     uri: ${MONGODB_URI}
+
+delivery:
+  dispatch:
+    enabled: false
+  migration:
+    execute: false

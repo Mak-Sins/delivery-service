@@ -12,8 +12,8 @@
 
 ## 3. Offline Data Migration
 
-- [ ] 3.1 Add a one-shot migration command for all four MongoDB collections that preserves identifiers and persisted values, detects conflicting target rows, and verifies counts and key state; verify with representative migration fixtures and safe retry tests.
-- [ ] 3.2 Document the Delivery migration command, backup, verification, cutover, and rollback constraints; verify the documented steps align with the platform migration profile.
+- [x] 3.1 Add a one-shot migration command for all four MongoDB collections that preserves identifiers and persisted values, detects conflicting target rows, and verifies counts and key state; verify with representative migration fixtures and safe retry tests.
+- [x] 3.2 Document the Delivery migration command, backup, verification, cutover, and rollback constraints; verify the documented steps align with the platform migration profile.
 
 ## 4. Integration and Recovery Verification
 

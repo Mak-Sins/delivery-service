@@ -19,14 +19,14 @@ The Delivery Service:
 
 - Is a Java 21 / Spring Boot application in this repository.
 - Owns delivery records and the authoritative persisted driver state.
-- Uses MongoDB for its own data; it does not read or write either Order
+- Uses its own PostgreSQL database; it does not read or write either Order
   Service's PostgreSQL database.
 - Consumes delivery-request events from RabbitMQ.
 - Communicates with the Courier Simulator using short, bounded HTTP calls.
 - Does not expose a customer-facing order status API in this initial scope.
 
 The Courier Simulator is a separate Go application and repository. It must not
-connect directly to MongoDB.
+connect directly to Delivery's PostgreSQL database.
 
 ## Order eligibility and shared contract
 
@@ -116,7 +116,7 @@ Configure the connection with `RABBITMQ_HOST`, `RABBITMQ_PORT`,
 `DELIVERY_REQUEST_QUEUE`, `DELIVERY_DEAD_LETTER_EXCHANGE`,
 `DELIVERY_DEAD_LETTER_ROUTING_KEY`, and `DELIVERY_DEAD_LETTER_QUEUE`.
 Consumers use manual acknowledgments: valid messages are acknowledged after
-MongoDB persistence, while invalid or conflicting events are acknowledged
+PostgreSQL persistence, while invalid or conflicting events are acknowledged
 only after confirmed publication to the dead-letter queue. Transient
 persistence failures are requeued.
 
@@ -332,7 +332,10 @@ are for development only; deployments must provide their own secrets.
 | --- | --- | --- |
 | `SERVER_ADDRESS` | `0.0.0.0` | HTTP bind address. |
 | `SERVER_PORT` | `8080` | HTTP port. |
-| `MONGODB_URI` | `mongodb://localhost:27017/delivery?replicaSet=rs0` | Must use `mongodb` or `mongodb+srv`; use a replica set for transactions. |
+| `SPRING_DATASOURCE_URL` | None | PostgreSQL JDBC URL for Delivery's dedicated database. |
+| `SPRING_DATASOURCE_USERNAME` | None | Application credentials for Delivery's database. |
+| `SPRING_DATASOURCE_PASSWORD` | None | Application credentials for Delivery's database; provide through a secret manager or ignored local environment file. |
+| `MONGODB_URI` | None | Used only with the `migration` Spring profile to read the legacy MongoDB replica set. |
 | `RABBITMQ_HOST` | `localhost` | RabbitMQ hostname. |
 | `RABBITMQ_PORT` | `5672` | Valid range: 1–65535. |
 | `RABBITMQ_USERNAME` | `guest` | RabbitMQ username. |
@@ -358,7 +361,7 @@ restart; it must not choose a new duration for an existing assignment.
 If the simulator is unavailable or an HTTP request times out, Delivery retains
 the assignment and retries dispatch with the same IDs and deadline. It must
 not leave the RabbitMQ delivery-request message unacknowledged while waiting
-for the simulator. The assignment remains recoverable from MongoDB and is
+for the simulator. The assignment remains recoverable from PostgreSQL and is
 reconciled when the simulator returns.
 
 The simulator persists a chosen state-transition deadline before starting its
@@ -370,8 +373,10 @@ the remaining time instead of rolling again.
 
 ## Persistence
 
-Use MongoDB as the Delivery Service's private database. Model drivers and
-deliveries as service-owned documents. Required uniqueness and lookup
+Use PostgreSQL as the Delivery Service's private, authoritative database.
+Flyway creates relational tables for drivers, deliveries, simulator-dispatch
+work, and driver-transition records. `order_id` remains an external reference
+without a foreign key to either Order Service. Required uniqueness and lookup
 constraints include:
 
 - Unique delivery `orderId`.
@@ -379,11 +384,18 @@ constraints include:
 - Unique event ID.
 - Driver lookup by city and state.
 - Pending deliveries ordered by city and request time.
+- Durable retry/lease state for simulator dispatch and unique transition IDs.
 
-Assignment must keep the driver claim and delivery record consistent. Use a
-MongoDB replica set for local development if multi-document transactions are
-used. Conditional atomic updates must prevent assignment to a driver who is no
-longer `GREEN`.
+Assignment and completion update related records in PostgreSQL transactions.
+Conditional updates and relational constraints prevent inconsistent driver,
+delivery, and dispatch state.
+
+MongoDB is not required by the normal runtime. The `migration` Spring profile
+restores MongoDB access for the explicit one-shot command
+`--delivery.migration.execute=true`; the command preserves IDs and persisted
+values, rejects conflicting rows, verifies all four collections, and leaves
+the source untouched. Follow the [migration runbook](./docs/migrate-delivery-persistence.md)
+for backup, verification, cutover, and rollback constraints.
 
 ## Observability and packaging
 
@@ -396,8 +408,9 @@ longer `GREEN`.
   assignment IDs are never metric labels.
 - Add a Dockerfile and `.dockerignore` in this repository. Run the application
   as a non-root user.
-- The platform repository owns Docker Compose integration, MongoDB
-  configuration, RabbitMQ topology, and the Prometheus scrape target.
+- The platform repository owns Docker Compose integration, PostgreSQL
+  provisioning, the migration-only MongoDB profile, RabbitMQ topology, and the
+  Prometheus scrape target.
 
 See [README.md](./README.md) for local startup, health checks, container
 commands, and platform/order-service prerequisites.
