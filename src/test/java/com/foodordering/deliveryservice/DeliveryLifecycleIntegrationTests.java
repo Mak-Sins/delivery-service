@@ -3,6 +3,7 @@ package com.foodordering.deliveryservice;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 
 import com.foodordering.deliveryservice.persistence.DeliveryAddress;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
@@ -208,6 +209,58 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 		assertThat(repository.findDriverById("driver-01").activeAssignmentId())
 				.isEqualTo(nextDelivery.assignmentId());
 		assertThat(dailyCompletionCount("driver-01", completedAt)).isEqualTo(1);
+	}
+
+	@Test
+	void completionCountAffectsTheNextFairAssignment() {
+		createAssignedDelivery(
+				"order-fair-completion",
+				"event-fair-completion",
+				"assignment-fair-completion",
+				"driver-01");
+		Instant completedAt = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+		LocalDate businessDate = completedAt.atZone(ZoneId.of("Europe/Belgrade")).toLocalDate();
+		createPendingDelivery(
+				"order-next-fair-assignment",
+				"event-next-fair-assignment",
+				completedAt.minusSeconds(30));
+		setDriver("driver-01", DriverState.YELLOW, 11, "assignment-fair-completion");
+		DeliveryTestData.setDriver(
+				jdbcTemplate,
+				"driver-02",
+				DriverState.GREEN,
+				7,
+				completedAt.minusSeconds(1200),
+				null,
+				null);
+		DeliveryTestData.setDriver(
+				jdbcTemplate,
+				"driver-03",
+				DriverState.GREEN,
+				7,
+				completedAt.minusSeconds(3600),
+				null,
+				null);
+		jdbcTemplate.update("""
+				INSERT INTO driver_daily_completions (driver_id, completion_date, completed_count)
+				VALUES ('driver-03', ?, 1)
+				""",
+				businessDate);
+
+		assertThat(deliveryCompletionService.complete(
+				"assignment-fair-completion",
+				"completion-event-fair",
+				completedAt))
+				.isEqualTo(DeliveryCompletionOutcome.COMPLETED);
+
+		DeliveryDocument completed = findDelivery("order-fair-completion");
+		DeliveryDocument nextDelivery = findDelivery("order-next-fair-assignment");
+		assertThat(completed.status()).isEqualTo(DeliveryStatus.COMPLETED);
+		assertThat(dailyCompletionCount("driver-01", completedAt)).isEqualTo(1);
+		assertThat(nextDelivery.status()).isEqualTo(DeliveryStatus.ASSIGNED);
+		assertThat(nextDelivery.assignedDriverId()).isEqualTo("driver-02");
+		assertThat(repository.findDriverById("driver-02").activeAssignmentId())
+				.isEqualTo(nextDelivery.assignmentId());
 	}
 
 	@Test

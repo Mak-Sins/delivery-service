@@ -12,4 +12,4 @@
 
 ## 3. End-to-End Verification
 
-- [ ] 3.1 Add or update an integration test that completes a delivery, then confirms the next assignment follows the daily fairness order; run `mvn -Dtest=DeliveryPostgresSchemaIntegrationTests,DeliveryLifecycleIntegrationTests,DeliveryAssignmentIntegrationTests test`.
+- [x] 3.1 Add or update an integration test that completes a delivery, then confirms the next assignment follows the daily fairness order; run `mvn -Dtest=DeliveryPostgresSchemaIntegrationTests,DeliveryLifecycleIntegrationTests,DeliveryAssignmentIntegrationTests test`.
