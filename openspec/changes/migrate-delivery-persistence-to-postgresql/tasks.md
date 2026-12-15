@@ -17,4 +17,4 @@
 
 ## 4. Integration and Recovery Verification
 
-- [ ] 4.1 Add PostgreSQL integration coverage for delivery intake, transactional assignment/completion, dispatch retries, driver transitions, and restart recovery; run the focused Maven integration suite.
+- [x] 4.1 Add PostgreSQL integration coverage for delivery intake, transactional assignment/completion, dispatch retries, driver transitions, and restart recovery; run the focused Maven integration suite.

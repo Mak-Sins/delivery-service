@@ -7,7 +7,11 @@ import com.foodordering.deliveryservice.persistence.DeliveryDocument;
 import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
 import com.foodordering.deliveryservice.persistence.DriverState;
+import com.foodordering.deliveryservice.persistence.SimulatorDispatchDocument;
+import com.foodordering.deliveryservice.persistence.SimulatorDispatchStatus;
 import com.foodordering.deliveryservice.service.DeliveryAssignmentService;
+import com.foodordering.deliveryservice.service.DriverTransitionOutcome;
+import com.foodordering.deliveryservice.service.DriverTransitionService;
 import com.foodordering.deliveryservice.service.DriverTransitionScheduleOutcome;
 import com.foodordering.deliveryservice.service.DriverTransitionScheduleService;
 
@@ -35,6 +39,9 @@ class DeliveryDeadlineIntegrationTests extends AbstractPostgresIntegrationTest {
 	private DriverTransitionScheduleService scheduleService;
 
 	@Autowired
+	private DriverTransitionService transitionService;
+
+	@Autowired
 	private DeliveryJdbcRepository repository;
 
 	@Autowired
@@ -46,7 +53,7 @@ class DeliveryDeadlineIntegrationTests extends AbstractPostgresIntegrationTest {
 	}
 
 	@Test
-	void persistsAssignmentAndTransitionDeadlinesAcrossApplicationRestart() {
+	void recoversDispatchLeaseAndTransitionReplayAcrossApplicationRestart() {
 		Instant requestedAt = Instant.now();
 		DeliveryTestData.createPendingDelivery(
 				repository, "order-deadline-restart", "event-deadline-restart", "Beograd", requestedAt);
@@ -54,15 +61,32 @@ class DeliveryDeadlineIntegrationTests extends AbstractPostgresIntegrationTest {
 		setDriverGreen("driver-02", 7);
 
 		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isTrue();
+		Instant transitionOccurredAt = Instant.now();
+		assertThat(transitionService.applyTransition(
+				"driver-02",
+				"transition-restart",
+				7,
+				DriverState.RED,
+				transitionOccurredAt)).isEqualTo(DriverTransitionOutcome.APPLIED);
 		Instant transitionDueAt = Instant.now().plusSeconds(120);
-		assertThat(scheduleService.scheduleNextTransition("driver-02", 7, transitionDueAt))
+		assertThat(scheduleService.scheduleNextTransition("driver-02", 8, transitionDueAt))
 				.isEqualTo(DriverTransitionScheduleOutcome.SCHEDULED);
 
 		DeliveryDocument assigned = repository.findDeliveryByOrderId("order-deadline-restart");
 		DriverDocument assignedDriver = repository.findDriverById("driver-01");
+		SimulatorDispatchDocument initialDispatch = repository.findDispatchById(assigned.assignmentId());
 		assertThat(assigned.completionDueAt())
 				.isBetween(assigned.assignedAt().plusSeconds(15), assigned.assignedAt().plusSeconds(40));
 		assertThat(assignedDriver.nextTransitionAt()).isEqualTo(assigned.completionDueAt());
+		assertThat(initialDispatch.status()).isEqualTo(SimulatorDispatchStatus.PENDING);
+
+		Instant beforeRestart = Instant.now();
+		SimulatorDispatchDocument expiredLease = repository.claimNextDispatch(
+				beforeRestart,
+				beforeRestart.minusMillis(1),
+				"pre-restart-lease");
+		assertThat(expiredLease.id()).isEqualTo(assigned.assignmentId());
+		assertThat(expiredLease.attemptCount()).isEqualTo(1);
 
 		try (ConfigurableApplicationContext restartedContext = new SpringApplicationBuilder(DeliveryServiceApplication.class)
 				.web(WebApplicationType.NONE)
@@ -74,15 +98,38 @@ class DeliveryDeadlineIntegrationTests extends AbstractPostgresIntegrationTest {
 						"--spring.rabbitmq.listener.simple.auto-startup=false")) {
 			DeliveryJdbcRepository restartedRepository =
 					restartedContext.getBean(DeliveryJdbcRepository.class);
+			DriverTransitionService restartedTransitionService =
+					restartedContext.getBean(DriverTransitionService.class);
 			DeliveryDocument reloadedDelivery =
 					restartedRepository.findDeliveryByAssignmentId(assigned.assignmentId());
 			DriverDocument reloadedAssignedDriver = restartedRepository.findDriverById("driver-01");
 			DriverDocument reloadedScheduledDriver = restartedRepository.findDriverById("driver-02");
+			SimulatorDispatchDocument reloadedDispatch =
+					restartedRepository.findDispatchById(assigned.assignmentId());
 
 			assertThat(reloadedDelivery.completionDueAt()).isEqualTo(assigned.completionDueAt());
 			assertThat(reloadedAssignedDriver.nextTransitionAt()).isEqualTo(assigned.completionDueAt());
+			assertThat(reloadedDispatch.status()).isEqualTo(SimulatorDispatchStatus.IN_PROGRESS);
+			assertThat(reloadedDispatch.attemptCount()).isEqualTo(1);
+			assertThat(reloadedDispatch.leaseToken()).isEqualTo("pre-restart-lease");
 			assertThat(reloadedScheduledDriver.nextTransitionAt())
 					.isEqualTo(transitionDueAt.truncatedTo(ChronoUnit.MILLIS));
+			assertThat(reloadedScheduledDriver.state()).isEqualTo(DriverState.RED);
+			assertThat(reloadedScheduledDriver.stateVersion()).isEqualTo(8);
+			assertThat(restartedTransitionService.applyTransition(
+					"driver-02",
+					"transition-restart",
+					7,
+					DriverState.RED,
+					transitionOccurredAt)).isEqualTo(DriverTransitionOutcome.IDEMPOTENT_REPLAY);
+
+			SimulatorDispatchDocument recoveredDispatch = restartedRepository.claimNextDispatch(
+					Instant.now(),
+					Instant.now().plusSeconds(10),
+					"post-restart-lease");
+			assertThat(recoveredDispatch.id()).isEqualTo(assigned.assignmentId());
+			assertThat(recoveredDispatch.attemptCount()).isEqualTo(2);
+			assertThat(recoveredDispatch.leaseToken()).isEqualTo("post-restart-lease");
 		}
 	}
 
