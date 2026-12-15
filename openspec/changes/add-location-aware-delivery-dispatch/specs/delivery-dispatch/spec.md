@@ -102,7 +102,19 @@ Each delivery MUST persist exactly one current customer-facing status from PENDI
 - **THEN** the driver becomes GREEN at the destination and pending deliveries are retried
 
 ### Requirement: Offers and trip progress recover safely after restart
-Delivery Service MUST persist offer and trip deadlines and apply callbacks idempotently so a restart resumes from authoritative delivery and driver state.
+Delivery Service MUST persist offer and trip deadlines and apply callbacks idempotently so a restart resumes from authoritative delivery and driver state. Each logical offer response and trip-progress callback MUST carry a stable operation ID and expected state version. The simulator MUST retry only transport errors, timeouts, and HTTP 5xx responses, using its configured bounded exponential backoff; each retry MUST reuse the same operation ID and identical request payload, including event timestamps and deadlines. Delivery Service MUST persist the callback's idempotency record atomically with its state change, acknowledge an exact replay idempotently without reapplying the change, reject reuse of an operation ID with different content as a conflict, and reject a stale expected state version without changing current state.
+
+#### Scenario: Callback retry preserves identity and payload
+- **WHEN** a simulator callback times out or receives an HTTP 5xx response and is retried
+- **THEN** the simulator retries within its configured bounded backoff policy using the same operation ID and identical request payload, and Delivery Service applies the transition at most once even if the original attempt committed
+
+#### Scenario: Operation ID is reused with different content
+- **WHEN** Delivery Service receives a callback with an existing operation ID but different content
+- **THEN** it returns a conflict and leaves the current delivery and driver state unchanged
+
+#### Scenario: Permanent callback error is not retried
+- **WHEN** the simulator receives an HTTP 4xx response for a callback
+- **THEN** it does not automatically retry that callback
 
 #### Scenario: Service restarts with an open offer
 - **WHEN** Delivery Service restarts while an offer is still open
@@ -113,5 +125,5 @@ Delivery Service MUST persist offer and trip deadlines and apply callbacks idemp
 - **THEN** it restores the persisted stage and deadline without repeating a completed status transition
 
 #### Scenario: Stale simulator callback arrives
-- **WHEN** a callback references an expired offer or stale trip state
+- **WHEN** a callback references an expired offer or an expected state version older than the authoritative trip state
 - **THEN** Delivery Service rejects or reconciles it without changing the current authoritative delivery state
