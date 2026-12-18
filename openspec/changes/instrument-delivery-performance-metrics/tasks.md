@@ -2,7 +2,7 @@
 
 ## 1. Assignment and query instrumentation
 
-- [ ] 1.1 Add driver-selection and end-to-end assignment timers with the specified bounded outcomes; verify successful selection, no-candidate, no-pending-work, retry, and failure paths with focused tests.
+- [x] 1.1 Add driver-selection and end-to-end assignment timers with the specified bounded outcomes; verify successful selection, no-candidate, no-pending-work, retry, and failure paths with focused tests.
 - [ ] 1.2 Add database-operation timers for the assignment hot path with a fixed operation allowlist and success/error outcomes; verify the operation set and that identifiers or SQL text never become labels.
 
 ## 2. Prometheus exposition and documentation

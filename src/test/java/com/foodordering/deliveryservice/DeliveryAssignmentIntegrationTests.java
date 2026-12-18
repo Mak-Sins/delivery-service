@@ -20,6 +20,8 @@ import com.foodordering.deliveryservice.persistence.DriverState;
 import com.foodordering.deliveryservice.service.DeliveryAssignmentService;
 import com.rabbitmq.client.Channel;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,6 +58,9 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
 
+	@Autowired
+	private MeterRegistry meterRegistry;
+
 	@BeforeEach
 	void clearDeliveries() {
 		DeliveryTestData.clearWorkflowData(jdbcTemplate);
@@ -71,14 +76,59 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 		DeliveryTestData.createPendingDelivery(repository, "order-city-match", "event-city-match", "Beograd",
 				Instant.parse("2026-12-08T10:00:00Z"));
 		setDriverGreen("driver-05", 4);
+		long noAvailableBefore = timerCount("driver.selection.duration", "no_available_driver");
+		long assignmentNoAvailableBefore = timerCount("delivery.assignment.duration", "no_available_driver");
 
 		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isFalse();
+		assertThat(timerCount("driver.selection.duration", "no_available_driver"))
+				.isEqualTo(noAvailableBefore + 1);
+		assertThat(timerCount("delivery.assignment.duration", "no_available_driver"))
+				.isEqualTo(assignmentNoAvailableBefore + 1);
 
 		DeliveryDocument delivery = repository.findDeliveryByOrderId("order-city-match");
 		assertThat(delivery.status()).isEqualTo(DeliveryStatus.PENDING);
 		DriverDocument unrelatedCityDriver = repository.findDriverById("driver-05");
 		assertThat(unrelatedCityDriver.state()).isEqualTo(DriverState.GREEN);
 		assertThat(unrelatedCityDriver.activeAssignmentId()).isNull();
+	}
+
+	@Test
+	void recordsAssignmentOutcomesForNoPendingWorkAndSuccessfulAssignment() {
+		long noPendingBefore = timerCount("delivery.assignment.duration", "no_pending_delivery");
+		long selectedBefore = timerCount("driver.selection.duration", "selected");
+		long assignedBefore = timerCount("delivery.assignment.duration", "assigned");
+
+		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isFalse();
+		assertThat(timerCount("delivery.assignment.duration", "no_pending_delivery"))
+				.isEqualTo(noPendingBefore + 1);
+		assertThat(timerCount("driver.selection.duration", "selected")).isEqualTo(selectedBefore);
+
+		DeliveryTestData.createPendingDelivery(
+				repository, "order-timed-assignment", "event-timed-assignment", "Beograd", Instant.now());
+		setDriverGreen("driver-01", 0);
+
+		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isTrue();
+		assertThat(timerCount("driver.selection.duration", "selected")).isEqualTo(selectedBefore + 1);
+		assertThat(timerCount("delivery.assignment.duration", "assigned")).isEqualTo(assignedBefore + 1);
+	}
+
+	@Test
+	void recordsOneAssignmentDurationAcrossTransientRetries() {
+		DeliveryTestData.createPendingDelivery(
+				repository, "order-retried-assignment", "event-retried-assignment", "Beograd", Instant.now());
+		setDriverGreen("driver-01", 0);
+		long selectedBefore = timerCount("driver.selection.duration", "selected");
+		long assignedBefore = timerCount("delivery.assignment.duration", "assigned");
+
+		try {
+			createTransientDriverUpdateFailure();
+			assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isTrue();
+		} finally {
+			dropTransientDriverUpdateFailure();
+		}
+
+		assertThat(timerCount("driver.selection.duration", "selected")).isEqualTo(selectedBefore + 2);
+		assertThat(timerCount("delivery.assignment.duration", "assigned")).isEqualTo(assignedBefore + 1);
 	}
 
 	@Test
@@ -240,6 +290,7 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 		DeliveryTestData.createPendingDelivery(
 				repository, "order-rollback", "event-rollback", "Beograd", Instant.now());
 		setDriverGreen("driver-01", 0);
+		long assignmentErrorBefore = timerCount("delivery.assignment.duration", "error");
 		jdbcTemplate.execute("""
 				CREATE OR REPLACE FUNCTION fail_simulator_dispatch_insert()
 				RETURNS trigger AS $function$
@@ -261,6 +312,8 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 			jdbcTemplate.execute("DROP TRIGGER IF EXISTS fail_simulator_dispatch_insert ON simulator_dispatch");
 			jdbcTemplate.execute("DROP FUNCTION IF EXISTS fail_simulator_dispatch_insert()");
 		}
+		assertThat(timerCount("delivery.assignment.duration", "error"))
+				.isEqualTo(assignmentErrorBefore + 1);
 
 		assertThat(repository.findDeliveryByOrderId("order-rollback").status())
 				.isEqualTo(DeliveryStatus.PENDING);
@@ -269,6 +322,32 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 		assertThat(driver.activeAssignmentId()).isNull();
 		assertThat(jdbcTemplate.queryForObject(
 				"SELECT COUNT(*) FROM simulator_dispatch", Long.class)).isZero();
+	}
+
+	private void createTransientDriverUpdateFailure() {
+		jdbcTemplate.execute("CREATE SEQUENCE assignment_retry_counter START WITH 1");
+		jdbcTemplate.execute("""
+				CREATE FUNCTION fail_first_driver_assignment()
+				RETURNS trigger AS $function$
+				BEGIN
+				    IF nextval('assignment_retry_counter') = 1 THEN
+				        RAISE EXCEPTION 'injected serialization failure' USING ERRCODE = '40001';
+				    END IF;
+				    RETURN NEW;
+				END;
+				$function$ LANGUAGE plpgsql
+				""");
+		jdbcTemplate.execute("""
+				CREATE TRIGGER fail_first_driver_assignment
+				BEFORE UPDATE ON drivers
+				FOR EACH ROW EXECUTE FUNCTION fail_first_driver_assignment()
+				""");
+	}
+
+	private void dropTransientDriverUpdateFailure() {
+		jdbcTemplate.execute("DROP TRIGGER IF EXISTS fail_first_driver_assignment ON drivers");
+		jdbcTemplate.execute("DROP FUNCTION IF EXISTS fail_first_driver_assignment()");
+		jdbcTemplate.execute("DROP SEQUENCE IF EXISTS assignment_retry_counter");
 	}
 
 	private boolean assignWhenReleased(CountDownLatch ready, CountDownLatch start) throws InterruptedException {
@@ -326,5 +405,12 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 		MessageProperties properties = new MessageProperties();
 		properties.setDeliveryTag(deliveryTag);
 		return new Message(body.getBytes(java.nio.charset.StandardCharsets.UTF_8), properties);
+	}
+
+	private long timerCount(String name, String outcome) {
+		return Timer.builder(name)
+				.tag("outcome", outcome)
+				.register(meterRegistry)
+				.count();
 	}
 }

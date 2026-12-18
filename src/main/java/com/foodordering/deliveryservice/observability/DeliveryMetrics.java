@@ -52,6 +52,20 @@ public class DeliveryMetrics {
 				.record(duration);
 	}
 
+	public void recordDriverSelectionDuration(Duration duration, DriverSelectionOutcome outcome) {
+		Timer.builder("driver.selection.duration")
+				.tag("outcome", outcome.value)
+				.register(meterRegistry)
+				.record(duration);
+	}
+
+	public void recordAssignmentDuration(Duration duration, AssignmentOutcome outcome) {
+		Timer.builder("delivery.assignment.duration")
+				.tag("outcome", outcome.value)
+				.register(meterRegistry)
+				.record(duration);
+	}
+
 	private void registerDeliveryGauges(DeliveryJdbcRepository repository) {
 		for (DeliveryStatus status : DeliveryStatus.values()) {
 			Gauge.builder(
@@ -110,6 +124,31 @@ public class DeliveryMetrics {
 		private final String value;
 
 		DispatchOutcome(String value) {
+			this.value = value;
+		}
+	}
+
+	public enum DriverSelectionOutcome {
+		SELECTED("selected"),
+		NO_AVAILABLE_DRIVER("no_available_driver"),
+		ERROR("error");
+
+		private final String value;
+
+		DriverSelectionOutcome(String value) {
+			this.value = value;
+		}
+	}
+
+	public enum AssignmentOutcome {
+		ASSIGNED("assigned"),
+		NO_PENDING_DELIVERY("no_pending_delivery"),
+		NO_AVAILABLE_DRIVER("no_available_driver"),
+		ERROR("error");
+
+		private final String value;
+
+		AssignmentOutcome(String value) {
 			this.value = value;
 		}
 	}

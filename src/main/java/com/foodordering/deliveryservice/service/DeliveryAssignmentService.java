@@ -1,10 +1,14 @@
 package com.foodordering.deliveryservice.service;
 
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
+import com.foodordering.deliveryservice.observability.DeliveryMetrics;
+import com.foodordering.deliveryservice.observability.DeliveryMetrics.AssignmentOutcome;
+import com.foodordering.deliveryservice.observability.DeliveryMetrics.DriverSelectionOutcome;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
 import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
@@ -25,49 +29,66 @@ public class DeliveryAssignmentService {
 	private static final long MAX_COMPLETION_SECONDS = 40;
 
 	private final DeliveryJdbcRepository repository;
+	private final DeliveryMetrics metrics;
 	private final TransactionTemplate transactionTemplate;
 
 	public DeliveryAssignmentService(
 			DeliveryJdbcRepository repository,
+			DeliveryMetrics metrics,
 			PlatformTransactionManager transactionManager) {
 		this.repository = repository;
+		this.metrics = metrics;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 	}
 
 	public boolean assignNextPendingDelivery(String city) {
-		for (int attempt = 1; attempt <= MAX_TRANSACTION_ATTEMPTS; attempt++) {
-			try {
-				return Boolean.TRUE.equals(
-						transactionTemplate.execute(status -> assignWithinTransaction(city)));
-			} catch (AssignmentRaceException exception) {
-				if (attempt == MAX_TRANSACTION_ATTEMPTS) {
-					throw new TransientDataAccessResourceException(
-							"Could not assign a pending delivery after concurrent state changes.",
-							exception);
-				}
-			} catch (DataAccessException exception) {
-				if (!isTransientTransactionFailure(exception) || attempt == MAX_TRANSACTION_ATTEMPTS) {
-					throw exception;
+		long startedAt = System.nanoTime();
+		AssignmentOutcome outcome = AssignmentOutcome.ERROR;
+		try {
+			for (int attempt = 1; attempt <= MAX_TRANSACTION_ATTEMPTS; attempt++) {
+				try {
+					AssignmentResult result = transactionTemplate.execute(
+							status -> assignWithinTransaction(city));
+					if (result == null) {
+						throw new IllegalStateException("Delivery assignment transaction returned no result.");
+					}
+
+					outcome = result.outcome;
+					return result == AssignmentResult.ASSIGNED;
+				} catch (AssignmentRaceException exception) {
+					if (attempt == MAX_TRANSACTION_ATTEMPTS) {
+						throw new TransientDataAccessResourceException(
+								"Could not assign a pending delivery after concurrent state changes.",
+								exception);
+					}
+				} catch (DataAccessException exception) {
+					if (!isTransientTransactionFailure(exception) || attempt == MAX_TRANSACTION_ATTEMPTS) {
+						throw exception;
+					}
 				}
 			}
-		}
 
-		throw new IllegalStateException("Delivery assignment retry loop exited unexpectedly.");
+			throw new IllegalStateException("Delivery assignment retry loop exited unexpectedly.");
+		} finally {
+			metrics.recordAssignmentDuration(
+					Duration.ofNanos(System.nanoTime() - startedAt),
+					outcome);
+		}
 	}
 
-	private boolean assignWithinTransaction(String city) {
+	private AssignmentResult assignWithinTransaction(String city) {
 		DeliveryDocument pendingDelivery = repository.findPendingDeliveryForUpdate(city);
 		if (pendingDelivery == null) {
-			return false;
+			return AssignmentResult.NO_PENDING_DELIVERY;
 		}
 
 		Instant assignedAt = Instant.now();
 		Instant completionDueAt = assignedAt.plusSeconds(
 				ThreadLocalRandom.current().nextLong(MIN_COMPLETION_SECONDS, MAX_COMPLETION_SECONDS + 1));
 		String assignmentId = UUID.randomUUID().toString();
-		DriverDocument driver = repository.findAvailableDriverForUpdate(city);
+		DriverDocument driver = findAvailableDriver(city);
 		if (driver == null) {
-			return false;
+			return AssignmentResult.NO_AVAILABLE_DRIVER;
 		}
 
 		if (repository.assignDriver(driver.id(), assignmentId, assignedAt, completionDueAt) != 1
@@ -95,7 +116,23 @@ public class DeliveryAssignmentService {
 				null,
 				null));
 
-		return true;
+		return AssignmentResult.ASSIGNED;
+	}
+
+	private DriverDocument findAvailableDriver(String city) {
+		long startedAt = System.nanoTime();
+		DriverSelectionOutcome outcome = DriverSelectionOutcome.ERROR;
+		try {
+			DriverDocument driver = repository.findAvailableDriverForUpdate(city);
+			outcome = driver == null
+					? DriverSelectionOutcome.NO_AVAILABLE_DRIVER
+					: DriverSelectionOutcome.SELECTED;
+			return driver;
+		} finally {
+			metrics.recordDriverSelectionDuration(
+					Duration.ofNanos(System.nanoTime() - startedAt),
+					outcome);
+		}
 	}
 
 	private static boolean isTransientTransactionFailure(Throwable failure) {
@@ -110,5 +147,17 @@ public class DeliveryAssignmentService {
 	}
 
 	private static final class AssignmentRaceException extends RuntimeException {
+	}
+
+	private enum AssignmentResult {
+		ASSIGNED(AssignmentOutcome.ASSIGNED),
+		NO_PENDING_DELIVERY(AssignmentOutcome.NO_PENDING_DELIVERY),
+		NO_AVAILABLE_DRIVER(AssignmentOutcome.NO_AVAILABLE_DRIVER);
+
+		private final AssignmentOutcome outcome;
+
+		AssignmentResult(AssignmentOutcome outcome) {
+			this.outcome = outcome;
+		}
 	}
 }
