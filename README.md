@@ -54,6 +54,28 @@ Prometheus scrapes `http://localhost:8080/actuator/prometheus`. The exposed
 application metrics use only bounded outcome/state labels, never order,
 driver, or assignment identifiers.
 
+## Local dashboard delivery activity
+
+The local operations dashboard can read persisted delivery activity from
+`GET http://localhost:8080/internal/v1/dashboard/deliveries`. The response has
+`activeDeliveries` (all pending and assigned deliveries) and
+`recentCompletedDeliveries` (up to 30 newest completions). Active entries
+contain `orderId`, `city`, `status`, `requestedAt`, `assignedAt`, and
+`assignedDriverId`; `assignedAt` and `assignedDriverId` are null while pending.
+Completed entries contain those same fields plus `completedAt`. Empty groups
+are returned as empty arrays. Delivery street and house-number details are
+not exposed.
+
+This internal endpoint has no separate authentication and is intended only
+for local development. Do not expose it through a public ingress. When
+publishing the service port from Docker, bind it to host loopback, for example
+`127.0.0.1:8080:8080`, rather than all host interfaces. From the local machine,
+query it with:
+
+```powershell
+Invoke-RestMethod http://localhost:8080/internal/v1/dashboard/deliveries
+```
+
 ## Run tests
 
 ```powershell
@@ -78,7 +100,7 @@ Start the image after its dependencies are running. From inside Docker,
 `host.docker.internal` can be used to reach services on the host:
 
 ```powershell
-docker run --rm --name delivery-service -p 8080:8080 `
+docker run --rm --name delivery-service -p 127.0.0.1:8080:8080 `
   -e SPRING_DATASOURCE_URL="jdbc:postgresql://host.docker.internal:5432/delivery" `
   -e SPRING_DATASOURCE_USERNAME="delivery" `
   -e SPRING_DATASOURCE_PASSWORD="replace-with-a-local-secret" `

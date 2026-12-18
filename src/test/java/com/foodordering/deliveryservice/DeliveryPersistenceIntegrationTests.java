@@ -7,7 +7,8 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import com.foodordering.deliveryservice.api.DashboardDeliveryActivityResponse;
-import com.foodordering.deliveryservice.api.DashboardDeliveryActivityResponse.DeliverySummary;
+import com.foodordering.deliveryservice.api.DashboardDeliveryActivityResponse.ActiveDeliverySummary;
+import com.foodordering.deliveryservice.api.DashboardDeliveryActivityResponse.CompletedDeliverySummary;
 import com.foodordering.deliveryservice.persistence.DeliveryAddress;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
 import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
@@ -128,23 +129,21 @@ class DeliveryPersistenceIntegrationTests extends AbstractPostgresIntegrationTes
 		DashboardDeliveryActivityResponse activity = dashboardDeliveryActivityService.getActivity();
 
 		assertThat(activity.activeDeliveries())
-				.extracting(DeliverySummary::orderId)
+				.extracting(ActiveDeliverySummary::orderId)
 				.containsExactly("order-pending", "order-assigned");
-		DeliverySummary pending = activity.activeDeliveries().getFirst();
+		ActiveDeliverySummary pending = activity.activeDeliveries().getFirst();
 		assertThat(pending.city()).isEqualTo("Novi Sad");
 		assertThat(pending.status()).isEqualTo(DeliveryStatus.PENDING);
 		assertThat(pending.requestedAt()).isEqualTo(pendingRequestedAt);
 		assertThat(pending.assignedAt()).isNull();
 		assertThat(pending.assignedDriverId()).isNull();
-		assertThat(pending.completedAt()).isNull();
 
-		DeliverySummary assigned = activity.activeDeliveries().get(1);
+		ActiveDeliverySummary assigned = activity.activeDeliveries().get(1);
 		assertThat(assigned.city()).isEqualTo("Beograd");
 		assertThat(assigned.status()).isEqualTo(DeliveryStatus.ASSIGNED);
 		assertThat(assigned.requestedAt()).isEqualTo(assignedRequestedAt);
 		assertThat(assigned.assignedAt()).isEqualTo(assignedAt);
 		assertThat(assigned.assignedDriverId()).isEqualTo("driver-01");
-		assertThat(assigned.completedAt()).isNull();
 
 		List<String> expectedCompletedOrderIds = new ArrayList<>();
 		for (int index = 30; index >= 3; index--) {
@@ -154,9 +153,9 @@ class DeliveryPersistenceIntegrationTests extends AbstractPostgresIntegrationTes
 		expectedCompletedOrderIds.add("order-completed-tie-b");
 		assertThat(activity.recentCompletedDeliveries())
 				.hasSize(30)
-				.extracting(DeliverySummary::orderId)
+				.extracting(CompletedDeliverySummary::orderId)
 				.containsExactlyElementsOf(expectedCompletedOrderIds);
-		DeliverySummary newestCompleted = activity.recentCompletedDeliveries().getFirst();
+		CompletedDeliverySummary newestCompleted = activity.recentCompletedDeliveries().getFirst();
 		assertThat(newestCompleted.city()).isEqualTo("Subotica");
 		assertThat(newestCompleted.status()).isEqualTo(DeliveryStatus.COMPLETED);
 		assertThat(newestCompleted.requestedAt()).isEqualTo(base.minusSeconds(30));

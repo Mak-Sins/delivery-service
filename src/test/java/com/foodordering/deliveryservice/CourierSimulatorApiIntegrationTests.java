@@ -77,7 +77,11 @@ class CourierSimulatorApiIntegrationTests extends AbstractPostgresIntegrationTes
 
 		assertThat(response.statusCode()).isEqualTo(200);
 		JsonNode snapshot = objectMapper.readTree(response.body());
+		assertThat(snapshot.size()).isEqualTo(2);
+		assertThat(snapshot.has("drivers")).isTrue();
+		assertThat(snapshot.has("activeAssignments")).isTrue();
 		JsonNode driver = findBy(snapshot.path("drivers"), "driverId", "driver-01");
+		assertThat(driver.size()).isEqualTo(7);
 		assertThat(driver.path("state").asText()).isEqualTo("YELLOW");
 		assertThat(driver.path("stateVersion").asLong()).isEqualTo(9);
 		assertThat(driver.path("activeAssignmentId").asText()).isEqualTo("assignment-snapshot");
@@ -85,10 +89,88 @@ class CourierSimulatorApiIntegrationTests extends AbstractPostgresIntegrationTes
 
 		JsonNode assignments = snapshot.path("activeAssignments");
 		assertThat(assignments).hasSize(1);
+		assertThat(assignments.get(0).size()).isEqualTo(4);
 		assertThat(assignments.get(0).path("assignmentId").asText()).isEqualTo("assignment-snapshot");
 		assertThat(assignments.get(0).path("orderId").asText()).isEqualTo("order-snapshot");
 		assertThat(assignments.get(0).path("driverId").asText()).isEqualTo("driver-01");
 		assertThat(Instant.parse(assignments.get(0).path("completionDueAt").asText())).isEqualTo(elapsedDeadline);
+	}
+
+	@Test
+	void dashboardActivityReturnsEmptyArraysWhenNoDeliveriesExist() throws Exception {
+		HttpResponse<String> response = send("GET", "/internal/v1/dashboard/deliveries", null);
+
+		assertThat(response.statusCode()).isEqualTo(200);
+		JsonNode activity = objectMapper.readTree(response.body());
+		assertThat(activity.size()).isEqualTo(2);
+		assertThat(activity.path("activeDeliveries").isArray()).isTrue();
+		assertThat(activity.path("activeDeliveries")).isEmpty();
+		assertThat(activity.path("recentCompletedDeliveries").isArray()).isTrue();
+		assertThat(activity.path("recentCompletedDeliveries")).isEmpty();
+	}
+
+	@Test
+	void dashboardActivitySerializesReadOnlyLifecycleSummaries() throws Exception {
+		Instant requestedAt = Instant.parse("2026-01-02T03:04:05Z");
+		Instant assignedAt = requestedAt.plusSeconds(5);
+		Instant completedAt = requestedAt.plusSeconds(30);
+		repository.insertDelivery(new DeliveryDocument(
+				"delivery-dashboard-active",
+				"order-dashboard-active",
+				"event-dashboard-active",
+				"assignment-dashboard-active",
+				new DeliveryAddress("Beograd", "Not exposed street", 10),
+				DeliveryStatus.ASSIGNED,
+				requestedAt,
+				assignedAt,
+				"driver-01",
+				requestedAt.plusSeconds(60),
+				null,
+				null));
+		repository.insertDelivery(new DeliveryDocument(
+				"delivery-dashboard-completed",
+				"order-dashboard-completed",
+				"event-dashboard-completed",
+				"assignment-dashboard-completed",
+				new DeliveryAddress("Novi Sad", "Not exposed street", 10),
+				DeliveryStatus.COMPLETED,
+				requestedAt.minusSeconds(30),
+				assignedAt,
+				"driver-02",
+				requestedAt.plusSeconds(60),
+				"completion-dashboard",
+				completedAt));
+
+		HttpResponse<String> response = send("GET", "/internal/v1/dashboard/deliveries", null);
+
+		assertThat(response.statusCode()).isEqualTo(200);
+		JsonNode activity = objectMapper.readTree(response.body());
+		JsonNode active = activity.path("activeDeliveries").get(0);
+		assertThat(active.size()).isEqualTo(6);
+		assertThat(active.path("orderId").asText()).isEqualTo("order-dashboard-active");
+		assertThat(active.path("city").asText()).isEqualTo("Beograd");
+		assertThat(active.path("status").asText()).isEqualTo("ASSIGNED");
+		assertThat(Instant.parse(active.path("requestedAt").asText())).isEqualTo(requestedAt);
+		assertThat(Instant.parse(active.path("assignedAt").asText())).isEqualTo(assignedAt);
+		assertThat(active.path("assignedDriverId").asText()).isEqualTo("driver-01");
+		assertThat(active.has("completedAt")).isFalse();
+		assertThat(active.has("streetName")).isFalse();
+
+		JsonNode completed = activity.path("recentCompletedDeliveries").get(0);
+		assertThat(completed.size()).isEqualTo(7);
+		assertThat(completed.path("orderId").asText()).isEqualTo("order-dashboard-completed");
+		assertThat(completed.path("city").asText()).isEqualTo("Novi Sad");
+		assertThat(completed.path("status").asText()).isEqualTo("COMPLETED");
+		assertThat(Instant.parse(completed.path("requestedAt").asText())).isEqualTo(requestedAt.minusSeconds(30));
+		assertThat(Instant.parse(completed.path("assignedAt").asText())).isEqualTo(assignedAt);
+		assertThat(completed.path("assignedDriverId").asText()).isEqualTo("driver-02");
+		assertThat(Instant.parse(completed.path("completedAt").asText())).isEqualTo(completedAt);
+		assertThat(completed.has("streetName")).isFalse();
+		assertThat(repository.findDeliveryByOrderId("order-dashboard-active").status())
+				.isEqualTo(DeliveryStatus.ASSIGNED);
+		assertThat(repository.findDeliveryByOrderId("order-dashboard-completed").status())
+				.isEqualTo(DeliveryStatus.COMPLETED);
+		assertThat(repository.findDriverById("driver-01").state()).isEqualTo(DriverState.RED);
 	}
 
 	@Test

@@ -6,10 +6,19 @@ import java.util.List;
 import com.foodordering.deliveryservice.persistence.DeliveryStatus;
 
 public record DashboardDeliveryActivityResponse(
-		List<DeliverySummary> activeDeliveries,
-		List<DeliverySummary> recentCompletedDeliveries) {
+		List<ActiveDeliverySummary> activeDeliveries,
+		List<CompletedDeliverySummary> recentCompletedDeliveries) {
 
-	public record DeliverySummary(
+	public record ActiveDeliverySummary(
+			String orderId,
+			String city,
+			DeliveryStatus status,
+			Instant requestedAt,
+			Instant assignedAt,
+			String assignedDriverId) {
+	}
+
+	public record CompletedDeliverySummary(
 			String orderId,
 			String city,
 			DeliveryStatus status,
