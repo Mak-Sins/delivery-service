@@ -15,6 +15,8 @@ import org.springframework.stereotype.Repository;
 public class DeliveryJdbcRepository {
 
 	private static final RowMapper<DeliveryDocument> DELIVERY_ROW_MAPPER = DeliveryJdbcRepository::mapDelivery;
+	private static final RowMapper<DeliveryActivityRecord> DELIVERY_ACTIVITY_ROW_MAPPER =
+			DeliveryJdbcRepository::mapDeliveryActivity;
 	private static final RowMapper<DriverDocument> DRIVER_ROW_MAPPER = DeliveryJdbcRepository::mapDriver;
 	private static final RowMapper<SimulatorDispatchDocument> DISPATCH_ROW_MAPPER =
 			DeliveryJdbcRepository::mapDispatch;
@@ -432,6 +434,29 @@ public class DeliveryJdbcRepository {
 				DELIVERY_ROW_MAPPER);
 	}
 
+	public List<DeliveryActivityRecord> findActiveDeliveries() {
+		return jdbcTemplate.query("""
+				SELECT order_id, delivery_city, status, requested_at, assigned_at,
+				       assigned_driver_id, completed_at
+				FROM deliveries
+				WHERE status IN ('PENDING', 'ASSIGNED')
+				ORDER BY requested_at ASC, order_id ASC
+				""",
+				DELIVERY_ACTIVITY_ROW_MAPPER);
+	}
+
+	public List<DeliveryActivityRecord> findRecentCompletedDeliveries() {
+		return jdbcTemplate.query("""
+				SELECT order_id, delivery_city, status, requested_at, assigned_at,
+				       assigned_driver_id, completed_at
+				FROM deliveries
+				WHERE status = 'COMPLETED'
+				ORDER BY completed_at DESC, order_id ASC
+				LIMIT 30
+				""",
+				DELIVERY_ACTIVITY_ROW_MAPPER);
+	}
+
 	public long countDeliveries(DeliveryStatus status) {
 		return count("deliveries", "status", status.name());
 	}
@@ -489,6 +514,18 @@ public class DeliveryJdbcRepository {
 				resultSet.getString("assigned_driver_id"),
 				instant(resultSet, "completion_due_at"),
 				resultSet.getString("completion_event_id"),
+				instant(resultSet, "completed_at"));
+	}
+
+	private static DeliveryActivityRecord mapDeliveryActivity(ResultSet resultSet, int rowNum)
+			throws SQLException {
+		return new DeliveryActivityRecord(
+				resultSet.getString("order_id"),
+				resultSet.getString("delivery_city"),
+				DeliveryStatus.valueOf(resultSet.getString("status")),
+				instant(resultSet, "requested_at"),
+				instant(resultSet, "assigned_at"),
+				resultSet.getString("assigned_driver_id"),
 				instant(resultSet, "completed_at"));
 	}
 

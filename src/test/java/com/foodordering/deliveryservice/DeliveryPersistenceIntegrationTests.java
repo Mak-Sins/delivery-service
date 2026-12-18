@@ -1,9 +1,13 @@
 package com.foodordering.deliveryservice;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import com.foodordering.deliveryservice.api.DashboardDeliveryActivityResponse;
+import com.foodordering.deliveryservice.api.DashboardDeliveryActivityResponse.DeliverySummary;
 import com.foodordering.deliveryservice.persistence.DeliveryAddress;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
 import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
@@ -13,6 +17,7 @@ import com.foodordering.deliveryservice.persistence.DriverSeeder;
 import com.foodordering.deliveryservice.persistence.DriverState;
 import com.foodordering.deliveryservice.persistence.SimulatorDispatchDocument;
 import com.foodordering.deliveryservice.persistence.SimulatorDispatchStatus;
+import com.foodordering.deliveryservice.service.DashboardDeliveryActivityService;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,6 +46,9 @@ class DeliveryPersistenceIntegrationTests extends AbstractPostgresIntegrationTes
 	private DeliveryJdbcRepository repository;
 
 	@Autowired
+	private DashboardDeliveryActivityService dashboardDeliveryActivityService;
+
+	@Autowired
 	private DriverSeeder driverSeeder;
 
 	@Autowired
@@ -67,6 +75,95 @@ class DeliveryPersistenceIntegrationTests extends AbstractPostgresIntegrationTes
 				repository, "order-2", "event-1", "Beograd", Instant.now()))
 				.isInstanceOf(DataIntegrityViolationException.class);
 		assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isEqualTo(1);
+	}
+
+	@Test
+	void dashboardActivityProjectsActiveDeliveriesAndTheThirtyMostRecentCompletions() {
+		Instant base = Instant.parse("2026-01-02T03:04:05Z");
+		Instant pendingRequestedAt = base.minusSeconds(20);
+		Instant assignedRequestedAt = base.minusSeconds(10);
+		Instant assignedAt = base.minusSeconds(5);
+		Instant completionDueAt = base.plusSeconds(60);
+
+		DeliveryTestData.createPendingDelivery(
+				repository, "order-pending", "event-pending", "Novi Sad", pendingRequestedAt);
+		repository.insertDelivery(new DeliveryDocument(
+				"delivery-assigned",
+				"order-assigned",
+				"event-assigned",
+				"assignment-assigned",
+				new DeliveryAddress("Beograd", "Teslina", 10),
+				DeliveryStatus.ASSIGNED,
+				assignedRequestedAt,
+				assignedAt,
+				"driver-01",
+				completionDueAt,
+				null,
+				null));
+
+		for (int index = 0; index <= 30; index++) {
+			String orderId = switch (index) {
+				case 0 -> "order-completed-oldest";
+				case 1 -> "order-completed-tie-b";
+				case 2 -> "order-completed-tie-a";
+				default -> "order-completed-" + index;
+			};
+			Instant completedAt = base.plusSeconds(index == 1 || index == 2 ? 1 : index);
+			repository.insertDelivery(new DeliveryDocument(
+					"delivery-completed-" + index,
+					orderId,
+					"event-completed-" + index,
+					"assignment-completed-" + index,
+					new DeliveryAddress("Subotica", "Excluded street", 10),
+					DeliveryStatus.COMPLETED,
+					base.minusSeconds(30),
+					base.minusSeconds(10),
+					"driver-02",
+					completionDueAt,
+					"completion-event-" + index,
+					completedAt));
+		}
+
+		long deliveryCountBeforeQuery = DeliveryTestData.deliveryCount(jdbcTemplate);
+		DashboardDeliveryActivityResponse activity = dashboardDeliveryActivityService.getActivity();
+
+		assertThat(activity.activeDeliveries())
+				.extracting(DeliverySummary::orderId)
+				.containsExactly("order-pending", "order-assigned");
+		DeliverySummary pending = activity.activeDeliveries().getFirst();
+		assertThat(pending.city()).isEqualTo("Novi Sad");
+		assertThat(pending.status()).isEqualTo(DeliveryStatus.PENDING);
+		assertThat(pending.requestedAt()).isEqualTo(pendingRequestedAt);
+		assertThat(pending.assignedAt()).isNull();
+		assertThat(pending.assignedDriverId()).isNull();
+		assertThat(pending.completedAt()).isNull();
+
+		DeliverySummary assigned = activity.activeDeliveries().get(1);
+		assertThat(assigned.city()).isEqualTo("Beograd");
+		assertThat(assigned.status()).isEqualTo(DeliveryStatus.ASSIGNED);
+		assertThat(assigned.requestedAt()).isEqualTo(assignedRequestedAt);
+		assertThat(assigned.assignedAt()).isEqualTo(assignedAt);
+		assertThat(assigned.assignedDriverId()).isEqualTo("driver-01");
+		assertThat(assigned.completedAt()).isNull();
+
+		List<String> expectedCompletedOrderIds = new ArrayList<>();
+		for (int index = 30; index >= 3; index--) {
+			expectedCompletedOrderIds.add("order-completed-" + index);
+		}
+		expectedCompletedOrderIds.add("order-completed-tie-a");
+		expectedCompletedOrderIds.add("order-completed-tie-b");
+		assertThat(activity.recentCompletedDeliveries())
+				.hasSize(30)
+				.extracting(DeliverySummary::orderId)
+				.containsExactlyElementsOf(expectedCompletedOrderIds);
+		DeliverySummary newestCompleted = activity.recentCompletedDeliveries().getFirst();
+		assertThat(newestCompleted.city()).isEqualTo("Subotica");
+		assertThat(newestCompleted.status()).isEqualTo(DeliveryStatus.COMPLETED);
+		assertThat(newestCompleted.requestedAt()).isEqualTo(base.minusSeconds(30));
+		assertThat(newestCompleted.assignedAt()).isEqualTo(base.minusSeconds(10));
+		assertThat(newestCompleted.assignedDriverId()).isEqualTo("driver-02");
+		assertThat(newestCompleted.completedAt()).isEqualTo(base.plusSeconds(30));
+		assertThat(DeliveryTestData.deliveryCount(jdbcTemplate)).isEqualTo(deliveryCountBeforeQuery);
 	}
 
 	@Test
