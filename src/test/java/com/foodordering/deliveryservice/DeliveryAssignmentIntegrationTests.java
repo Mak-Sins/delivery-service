@@ -21,6 +21,7 @@ import com.foodordering.deliveryservice.service.DeliveryAssignmentService;
 import com.rabbitmq.client.Channel;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tag;
 import io.micrometer.core.instrument.Timer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -110,6 +111,46 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isTrue();
 		assertThat(timerCount("driver.selection.duration", "selected")).isEqualTo(selectedBefore + 1);
 		assertThat(timerCount("delivery.assignment.duration", "assigned")).isEqualTo(assignedBefore + 1);
+	}
+
+	@Test
+	void recordsOnlyFixedAssignmentQueryOperationsWithBoundedLabels() {
+		DeliveryTestData.createPendingDelivery(
+				repository, "order-query-metrics", "event-query-metrics", "Beograd", Instant.now());
+		setDriverGreen("driver-01", 0);
+		long findPendingBefore = dbQueryTimerCount("find_pending_delivery", "success");
+		long findAvailableBefore = dbQueryTimerCount("find_available_driver", "success");
+		long assignDriverBefore = dbQueryTimerCount("assign_driver", "success");
+		long assignDeliveryBefore = dbQueryTimerCount("assign_delivery", "success");
+		long insertDispatchBefore = dbQueryTimerCount("insert_dispatch", "success");
+
+		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isTrue();
+
+		assertThat(dbQueryTimerCount("find_pending_delivery", "success"))
+				.isEqualTo(findPendingBefore + 1);
+		assertThat(dbQueryTimerCount("find_available_driver", "success"))
+				.isEqualTo(findAvailableBefore + 1);
+		assertThat(dbQueryTimerCount("assign_driver", "success")).isEqualTo(assignDriverBefore + 1);
+		assertThat(dbQueryTimerCount("assign_delivery", "success")).isEqualTo(assignDeliveryBefore + 1);
+		assertThat(dbQueryTimerCount("insert_dispatch", "success")).isEqualTo(insertDispatchBefore + 1);
+
+		assertThat(meterRegistry.find("db.query.duration").meters().stream()
+				.map(meter -> meter.getId().getTag("operation"))
+				.distinct()
+				.toList())
+				.containsExactlyInAnyOrder(
+						"find_pending_delivery",
+						"find_available_driver",
+						"assign_driver",
+						"assign_delivery",
+						"insert_dispatch");
+		assertThat(meterRegistry.find("db.query.duration").meters())
+				.allSatisfy(meter -> {
+					assertThat(meter.getId().getTags())
+							.extracting(Tag::getKey)
+							.containsExactlyInAnyOrder("operation", "outcome");
+					assertThat(meter.getId().getTag("outcome")).isIn("success", "error");
+				});
 	}
 
 	@Test
@@ -291,6 +332,7 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 				repository, "order-rollback", "event-rollback", "Beograd", Instant.now());
 		setDriverGreen("driver-01", 0);
 		long assignmentErrorBefore = timerCount("delivery.assignment.duration", "error");
+		long insertDispatchErrorBefore = dbQueryTimerCount("insert_dispatch", "error");
 		jdbcTemplate.execute("""
 				CREATE OR REPLACE FUNCTION fail_simulator_dispatch_insert()
 				RETURNS trigger AS $function$
@@ -314,6 +356,8 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 		}
 		assertThat(timerCount("delivery.assignment.duration", "error"))
 				.isEqualTo(assignmentErrorBefore + 1);
+		assertThat(dbQueryTimerCount("insert_dispatch", "error"))
+				.isEqualTo(insertDispatchErrorBefore + 1);
 
 		assertThat(repository.findDeliveryByOrderId("order-rollback").status())
 				.isEqualTo(DeliveryStatus.PENDING);
@@ -409,6 +453,14 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 
 	private long timerCount(String name, String outcome) {
 		return Timer.builder(name)
+				.tag("outcome", outcome)
+				.register(meterRegistry)
+				.count();
+	}
+
+	private long dbQueryTimerCount(String operation, String outcome) {
+		return Timer.builder("db.query.duration")
+				.tag("operation", operation)
 				.tag("outcome", outcome)
 				.register(meterRegistry)
 				.count();

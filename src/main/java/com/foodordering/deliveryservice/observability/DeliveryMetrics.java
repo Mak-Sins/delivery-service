@@ -66,6 +66,17 @@ public class DeliveryMetrics {
 				.record(duration);
 	}
 
+	public void recordDbQueryDuration(
+			Duration duration,
+			DbOperation operation,
+			DbQueryOutcome outcome) {
+		Timer.builder("db.query.duration")
+				.tag("operation", operation.value)
+				.tag("outcome", outcome.value)
+				.register(meterRegistry)
+				.record(duration);
+	}
+
 	private void registerDeliveryGauges(DeliveryJdbcRepository repository) {
 		for (DeliveryStatus status : DeliveryStatus.values()) {
 			Gauge.builder(
@@ -149,6 +160,31 @@ public class DeliveryMetrics {
 		private final String value;
 
 		AssignmentOutcome(String value) {
+			this.value = value;
+		}
+	}
+
+	public enum DbOperation {
+		FIND_PENDING_DELIVERY("find_pending_delivery"),
+		FIND_AVAILABLE_DRIVER("find_available_driver"),
+		ASSIGN_DRIVER("assign_driver"),
+		ASSIGN_DELIVERY("assign_delivery"),
+		INSERT_DISPATCH("insert_dispatch");
+
+		private final String value;
+
+		DbOperation(String value) {
+			this.value = value;
+		}
+	}
+
+	public enum DbQueryOutcome {
+		SUCCESS("success"),
+		ERROR("error");
+
+		private final String value;
+
+		DbQueryOutcome(String value) {
 			this.value = value;
 		}
 	}

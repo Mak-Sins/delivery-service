@@ -5,9 +5,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Supplier;
 
 import com.foodordering.deliveryservice.observability.DeliveryMetrics;
 import com.foodordering.deliveryservice.observability.DeliveryMetrics.AssignmentOutcome;
+import com.foodordering.deliveryservice.observability.DeliveryMetrics.DbOperation;
+import com.foodordering.deliveryservice.observability.DeliveryMetrics.DbQueryOutcome;
 import com.foodordering.deliveryservice.observability.DeliveryMetrics.DriverSelectionOutcome;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
 import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
@@ -77,7 +80,9 @@ public class DeliveryAssignmentService {
 	}
 
 	private AssignmentResult assignWithinTransaction(String city) {
-		DeliveryDocument pendingDelivery = repository.findPendingDeliveryForUpdate(city);
+		DeliveryDocument pendingDelivery = recordDbQuery(
+				DbOperation.FIND_PENDING_DELIVERY,
+				() -> repository.findPendingDeliveryForUpdate(city));
 		if (pendingDelivery == null) {
 			return AssignmentResult.NO_PENDING_DELIVERY;
 		}
@@ -91,30 +96,36 @@ public class DeliveryAssignmentService {
 			return AssignmentResult.NO_AVAILABLE_DRIVER;
 		}
 
-		if (repository.assignDriver(driver.id(), assignmentId, assignedAt, completionDueAt) != 1
-				|| repository.assignDelivery(
-						pendingDelivery.id(),
-						assignmentId,
-						assignedAt,
-						driver.id(),
-						completionDueAt) != 1) {
+		if (recordDbQuery(
+				DbOperation.ASSIGN_DRIVER,
+				() -> repository.assignDriver(driver.id(), assignmentId, assignedAt, completionDueAt)) != 1
+				|| recordDbQuery(
+						DbOperation.ASSIGN_DELIVERY,
+						() -> repository.assignDelivery(
+								pendingDelivery.id(),
+								assignmentId,
+								assignedAt,
+								driver.id(),
+								completionDueAt)) != 1) {
 			throw new AssignmentRaceException();
 		}
 
-		repository.insertDispatch(new SimulatorDispatchDocument(
-				assignmentId,
-				pendingDelivery.orderId(),
-				driver.id(),
-				completionDueAt,
-				SimulatorDispatchStatus.PENDING,
-				0,
-				assignedAt,
-				null,
-				null,
-				assignedAt,
-				assignedAt,
-				null,
-				null));
+		recordDbQuery(
+				DbOperation.INSERT_DISPATCH,
+				() -> repository.insertDispatch(new SimulatorDispatchDocument(
+						assignmentId,
+						pendingDelivery.orderId(),
+						driver.id(),
+						completionDueAt,
+						SimulatorDispatchStatus.PENDING,
+						0,
+						assignedAt,
+						null,
+						null,
+						assignedAt,
+						assignedAt,
+						null,
+						null)));
 
 		return AssignmentResult.ASSIGNED;
 	}
@@ -123,7 +134,9 @@ public class DeliveryAssignmentService {
 		long startedAt = System.nanoTime();
 		DriverSelectionOutcome outcome = DriverSelectionOutcome.ERROR;
 		try {
-			DriverDocument driver = repository.findAvailableDriverForUpdate(city);
+			DriverDocument driver = recordDbQuery(
+					DbOperation.FIND_AVAILABLE_DRIVER,
+					() -> repository.findAvailableDriverForUpdate(city));
 			outcome = driver == null
 					? DriverSelectionOutcome.NO_AVAILABLE_DRIVER
 					: DriverSelectionOutcome.SELECTED;
@@ -131,6 +144,21 @@ public class DeliveryAssignmentService {
 		} finally {
 			metrics.recordDriverSelectionDuration(
 					Duration.ofNanos(System.nanoTime() - startedAt),
+					outcome);
+		}
+	}
+
+	private <T> T recordDbQuery(DbOperation operation, Supplier<T> query) {
+		long startedAt = System.nanoTime();
+		DbQueryOutcome outcome = DbQueryOutcome.ERROR;
+		try {
+			T result = query.get();
+			outcome = DbQueryOutcome.SUCCESS;
+			return result;
+		} finally {
+			metrics.recordDbQueryDuration(
+					Duration.ofNanos(System.nanoTime() - startedAt),
+					operation,
 					outcome);
 		}
 	}
