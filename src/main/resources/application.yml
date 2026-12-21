@@ -52,6 +52,12 @@ delivery:
     worker-concurrency: ${DELIVERY_WORKER_CONCURRENCY:4}
 
 management:
+  metrics:
+    distribution:
+      percentiles-histogram:
+        driver.selection.duration: true
+        delivery.assignment.duration: true
+        db.query.duration: true
   health:
     mongo:
       enabled: false

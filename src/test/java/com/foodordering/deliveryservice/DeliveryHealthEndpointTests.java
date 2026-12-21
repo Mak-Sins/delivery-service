@@ -90,8 +90,24 @@ class DeliveryHealthEndpointTests extends AbstractPostgresIntegrationTest {
 				.contains("delivery_delivery_state{state=\"PENDING\"}")
 				.contains("delivery_driver_state{state=\"RED\"}")
 				.contains("delivery_assignment_work{state=\"PENDING\"}")
+				.contains("driver_selection_duration_seconds_bucket")
+				.contains("driver_selection_duration_seconds_count")
+				.contains("driver_selection_duration_seconds_sum")
+				.contains("delivery_assignment_duration_seconds_bucket")
+				.contains("delivery_assignment_duration_seconds_count")
+				.contains("delivery_assignment_duration_seconds_sum")
+				.contains("db_query_duration_seconds_bucket")
+				.contains("db_query_duration_seconds_count")
+				.contains("db_query_duration_seconds_sum")
+				.contains("driver_selection_duration_seconds_bucket{outcome=\"no_available_driver\"")
+				.contains("delivery_assignment_duration_seconds_bucket{outcome=\"no_available_driver\"")
+				.contains("db_query_duration_seconds_bucket{operation=\"find_pending_delivery\",outcome=\"success\"")
+				.contains("hikaricp_connections_pending{")
 				.doesNotContain(orderId)
 				.doesNotContain("driver-01")
 				.doesNotContain("assignment-");
+		assertThat(response.body().lines())
+				.filteredOn(line -> line.startsWith("hikaricp_connections_pending{"))
+				.hasSize(1);
 	}
 }

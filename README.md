@@ -54,6 +54,27 @@ Prometheus scrapes `http://localhost:8080/actuator/prometheus`. The exposed
 application metrics use only bounded outcome/state labels, never order,
 driver, or assignment identifiers.
 
+The assignment performance timers are:
+
+| Prometheus metric | Unit | Labels | Meaning |
+| --- | --- | --- | --- |
+| `driver_selection_duration_seconds` | seconds | `outcome`: `selected`, `no_available_driver`, `error` | Available-driver lookup duration, including database lock wait |
+| `delivery_assignment_duration_seconds` | seconds | `outcome`: `assigned`, `no_pending_delivery`, `no_available_driver`, `error` | Full assignment call duration, including transaction retries |
+| `db_query_duration_seconds` | seconds | `operation`: fixed assignment operation; `outcome`: `success`, `error` | Duration of the selected assignment-path database operation |
+
+The timer metrics expose Prometheus `_bucket`, `_count`, and `_sum` series.
+The fixed `operation` values are `find_pending_delivery`,
+`find_available_driver`, `assign_driver`, `assign_delivery`, and
+`insert_dispatch`. No order, driver, assignment, city, or SQL text is used as
+a label. The standard Hikari `hikaricp_connections_pending` gauge reports
+pending database connection requests.
+
+Inspect the endpoint from PowerShell:
+
+```powershell
+curl.exe --fail http://localhost:8080/actuator/prometheus
+```
+
 ## Local dashboard delivery activity
 
 The local operations dashboard can read persisted delivery activity from

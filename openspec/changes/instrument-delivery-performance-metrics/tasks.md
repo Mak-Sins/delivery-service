@@ -7,12 +7,12 @@
 
 ## 2. Prometheus exposition and documentation
 
-- [ ] 2.1 Enable histogram buckets for the three new timers and verify `/actuator/prometheus` exposes their bucket, count, and sum series; verify the standard Hikari pending-connections metric is present without a duplicate custom gauge.
-- [ ] 2.2 Document metric meanings, units, bounded labels, and how to inspect the Prometheus endpoint in the Delivery README; verify names and labels match the emitted metrics.
+- [x] 2.1 Enable histogram buckets for the three new timers and verify `/actuator/prometheus` exposes their bucket, count, and sum series; verify the standard Hikari pending-connections metric is present without a duplicate custom gauge.
+- [x] 2.2 Document metric meanings, units, bounded labels, and how to inspect the Prometheus endpoint in the Delivery README; verify names and labels match the emitted metrics.
 
 ## 3. Integration verification
 
-- [ ] 3.1 Run `mvn test` and verify a controlled assignment scenario produces the expected latency and query measurements while existing Delivery metrics retain their current names and meanings.
+- [x] 3.1 Run `mvn test` and verify a controlled assignment scenario produces the expected latency and query measurements while existing Delivery metrics retain their current names and meanings.
 
 ## Workflow follow-up
 
