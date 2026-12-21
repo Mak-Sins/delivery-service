@@ -56,8 +56,12 @@ public class DeliveryAssignmentService {
 						throw new IllegalStateException("Delivery assignment transaction returned no result.");
 					}
 
-					outcome = result.outcome;
-					return result == AssignmentResult.ASSIGNED;
+					outcome = result.outcome();
+					if (result.outcome() == AssignmentOutcome.ASSIGNED) {
+						metrics.recordWaitingTime(result.waitingTime());
+						return true;
+					}
+					return false;
 				} catch (AssignmentRaceException exception) {
 					if (attempt == MAX_TRANSACTION_ATTEMPTS) {
 						throw new TransientDataAccessResourceException(
@@ -84,7 +88,7 @@ public class DeliveryAssignmentService {
 				DbOperation.FIND_PENDING_DELIVERY,
 				() -> repository.findPendingDeliveryForUpdate(city));
 		if (pendingDelivery == null) {
-			return AssignmentResult.NO_PENDING_DELIVERY;
+			return AssignmentResult.noPendingDelivery();
 		}
 
 		Instant assignedAt = Instant.now();
@@ -93,7 +97,7 @@ public class DeliveryAssignmentService {
 		String assignmentId = UUID.randomUUID().toString();
 		DriverDocument driver = findAvailableDriver(city);
 		if (driver == null) {
-			return AssignmentResult.NO_AVAILABLE_DRIVER;
+			return AssignmentResult.noAvailableDriver();
 		}
 
 		if (recordDbQuery(
@@ -127,7 +131,9 @@ public class DeliveryAssignmentService {
 						null,
 						null)));
 
-		return AssignmentResult.ASSIGNED;
+		return AssignmentResult.assigned(Duration.between(
+				pendingDelivery.requestedAt(),
+				assignedAt));
 	}
 
 	private DriverDocument findAvailableDriver(String city) {
@@ -177,15 +183,18 @@ public class DeliveryAssignmentService {
 	private static final class AssignmentRaceException extends RuntimeException {
 	}
 
-	private enum AssignmentResult {
-		ASSIGNED(AssignmentOutcome.ASSIGNED),
-		NO_PENDING_DELIVERY(AssignmentOutcome.NO_PENDING_DELIVERY),
-		NO_AVAILABLE_DRIVER(AssignmentOutcome.NO_AVAILABLE_DRIVER);
+	private record AssignmentResult(AssignmentOutcome outcome, Duration waitingTime) {
 
-		private final AssignmentOutcome outcome;
+		private static AssignmentResult assigned(Duration waitingTime) {
+			return new AssignmentResult(AssignmentOutcome.ASSIGNED, waitingTime);
+		}
 
-		AssignmentResult(AssignmentOutcome outcome) {
-			this.outcome = outcome;
+		private static AssignmentResult noPendingDelivery() {
+			return new AssignmentResult(AssignmentOutcome.NO_PENDING_DELIVERY, null);
+		}
+
+		private static AssignmentResult noAvailableDriver() {
+			return new AssignmentResult(AssignmentOutcome.NO_AVAILABLE_DRIVER, null);
 		}
 	}
 }

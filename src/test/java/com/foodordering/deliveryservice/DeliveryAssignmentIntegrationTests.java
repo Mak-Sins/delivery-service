@@ -98,6 +98,7 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 		long noPendingBefore = timerCount("delivery.assignment.duration", "no_pending_delivery");
 		long selectedBefore = timerCount("driver.selection.duration", "selected");
 		long assignedBefore = timerCount("delivery.assignment.duration", "assigned");
+		long waitingBefore = timerCount("delivery.waiting.time");
 
 		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isFalse();
 		assertThat(timerCount("delivery.assignment.duration", "no_pending_delivery"))
@@ -111,6 +112,7 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 		assertThat(assignmentService.assignNextPendingDelivery("Beograd")).isTrue();
 		assertThat(timerCount("driver.selection.duration", "selected")).isEqualTo(selectedBefore + 1);
 		assertThat(timerCount("delivery.assignment.duration", "assigned")).isEqualTo(assignedBefore + 1);
+		assertThat(timerCount("delivery.waiting.time")).isEqualTo(waitingBefore + 1);
 	}
 
 	@Test
@@ -454,6 +456,12 @@ class DeliveryAssignmentIntegrationTests extends AbstractPostgresIntegrationTest
 	private long timerCount(String name, String outcome) {
 		return Timer.builder(name)
 				.tag("outcome", outcome)
+				.register(meterRegistry)
+				.count();
+	}
+
+	private long timerCount(String name) {
+		return Timer.builder(name)
 				.register(meterRegistry)
 				.count();
 	}

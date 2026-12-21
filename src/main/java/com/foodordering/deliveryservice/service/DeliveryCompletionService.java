@@ -1,5 +1,6 @@
 package com.foodordering.deliveryservice.service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -64,6 +65,12 @@ public class DeliveryCompletionService {
 						persistedCompletedAt));
 		if (outcome == DeliveryCompletionOutcome.COMPLETED) {
 			metrics.recordCompletedDelivery();
+			DeliveryDocument delivery = repository.findDeliveryByAssignmentId(assignmentId);
+			if (delivery != null && delivery.assignedAt() != null) {
+				metrics.recordDeliveryDuration(Duration.between(
+						delivery.assignedAt(),
+						persistedCompletedAt));
+			}
 		}
 		if (outcome == DeliveryCompletionOutcome.COMPLETED
 				|| outcome == DeliveryCompletionOutcome.ALREADY_COMPLETED) {

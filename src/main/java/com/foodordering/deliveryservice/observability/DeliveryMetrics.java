@@ -12,10 +12,14 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 @Component
 public class DeliveryMetrics {
+
+	private static final Logger LOGGER = LoggerFactory.getLogger(DeliveryMetrics.class);
 
 	private final MeterRegistry meterRegistry;
 
@@ -58,6 +62,14 @@ public class DeliveryMetrics {
 				.increment();
 	}
 
+	public void recordDeliveryDuration(Duration duration) {
+		recordLifecycleDuration("delivery.duration", duration);
+	}
+
+	public void recordWaitingTime(Duration duration) {
+		recordLifecycleDuration("delivery.waiting.time", duration);
+	}
+
 	public void recordDriverSelectionDuration(Duration duration, DriverSelectionOutcome outcome) {
 		Timer.builder("driver.selection.duration")
 				.tag("outcome", outcome.value)
@@ -79,6 +91,16 @@ public class DeliveryMetrics {
 		Timer.builder("db.query.duration")
 				.tag("operation", operation.value)
 				.tag("outcome", outcome.value)
+				.register(meterRegistry)
+				.record(duration);
+	}
+
+	private void recordLifecycleDuration(String name, Duration duration) {
+		if (duration.isNegative()) {
+			LOGGER.warn("Skipping negative lifecycle duration for metric {}", name);
+			return;
+		}
+		Timer.builder(name)
 				.register(meterRegistry)
 				.record(duration);
 	}

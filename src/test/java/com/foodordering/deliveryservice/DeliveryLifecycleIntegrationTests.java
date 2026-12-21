@@ -12,6 +12,7 @@ import com.foodordering.deliveryservice.persistence.DeliveryStatus;
 import com.foodordering.deliveryservice.persistence.DriverDocument;
 import com.foodordering.deliveryservice.persistence.DriverState;
 import com.foodordering.deliveryservice.persistence.DriverTransitionDocument;
+import com.foodordering.deliveryservice.observability.DeliveryMetrics;
 import com.foodordering.deliveryservice.service.DeliveryCompletionOutcome;
 import com.foodordering.deliveryservice.service.DeliveryCompletionService;
 import com.foodordering.deliveryservice.service.DriverTransitionOutcome;
@@ -19,6 +20,7 @@ import com.foodordering.deliveryservice.service.DriverTransitionService;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,6 +52,9 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 
 	@Autowired
 	private MeterRegistry meterRegistry;
+
+	@Autowired
+	private DeliveryMetrics deliveryMetrics;
 
 	@BeforeEach
 	void clearLifecycleData() {
@@ -182,8 +187,9 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 				"event-pending-after-completion",
 				Instant.parse("2026-12-08T09:00:00Z"));
 		setDriver("driver-01", DriverState.YELLOW, 11, "assignment-completion");
-		Instant completedAt = Instant.parse("2026-12-15T23:30:00Z");
+		Instant completedAt = Instant.now().plusSeconds(1).truncatedTo(ChronoUnit.MILLIS);
 		double completedBefore = completedDeliveryCount();
+		long durationBefore = timerCount("delivery.duration");
 
 		assertThat(deliveryCompletionService.complete(
 				"assignment-completion",
@@ -191,6 +197,7 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 				completedAt))
 				.isEqualTo(DeliveryCompletionOutcome.COMPLETED);
 		assertThat(completedDeliveryCount()).isEqualTo(completedBefore + 1);
+		assertThat(timerCount("delivery.duration")).isEqualTo(durationBefore + 1);
 
 		DeliveryDocument completed = findDelivery("order-completion");
 		DeliveryDocument nextDelivery = findDelivery("order-pending-after-completion");
@@ -208,16 +215,30 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 				completedAt))
 				.isEqualTo(DeliveryCompletionOutcome.ALREADY_COMPLETED);
 		assertThat(completedDeliveryCount()).isEqualTo(completedBefore + 1);
+		assertThat(timerCount("delivery.duration")).isEqualTo(durationBefore + 1);
 		assertThat(deliveryCompletionService.complete(
 				"assignment-completion",
 				"conflicting-completion-event",
 				completedAt.plusMillis(1)))
 				.isEqualTo(DeliveryCompletionOutcome.CONFLICTING_REPLAY);
 		assertThat(completedDeliveryCount()).isEqualTo(completedBefore + 1);
+		assertThat(timerCount("delivery.duration")).isEqualTo(durationBefore + 1);
 		assertThat(findDelivery("order-completion").status()).isEqualTo(DeliveryStatus.COMPLETED);
 		assertThat(repository.findDriverById("driver-01").activeAssignmentId())
 				.isEqualTo(nextDelivery.assignmentId());
 		assertThat(dailyCompletionCount("driver-01", completedAt)).isEqualTo(1);
+	}
+
+	@Test
+	void rejectsNegativeLifecycleDurations() {
+		long durationBefore = timerCount("delivery.duration");
+		long waitingBefore = timerCount("delivery.waiting.time");
+
+		deliveryMetrics.recordDeliveryDuration(java.time.Duration.ofSeconds(-1));
+		deliveryMetrics.recordWaitingTime(java.time.Duration.ofSeconds(-1));
+
+		assertThat(timerCount("delivery.duration")).isEqualTo(durationBefore);
+		assertThat(timerCount("delivery.waiting.time")).isEqualTo(waitingBefore);
 	}
 
 	@Test
@@ -382,6 +403,12 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 
 	private double completedDeliveryCount() {
 		return Counter.builder("deliveries.completed")
+				.register(meterRegistry)
+				.count();
+	}
+
+	private long timerCount(String name) {
+		return Timer.builder(name)
 				.register(meterRegistry)
 				.count();
 	}
