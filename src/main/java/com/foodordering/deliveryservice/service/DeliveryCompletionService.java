@@ -6,6 +6,7 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
+import com.foodordering.deliveryservice.observability.DeliveryMetrics;
 import com.foodordering.deliveryservice.persistence.DeliveryDocument;
 import com.foodordering.deliveryservice.persistence.DeliveryJdbcRepository;
 import com.foodordering.deliveryservice.persistence.DeliveryStatus;
@@ -25,14 +26,17 @@ public class DeliveryCompletionService {
 	private final DeliveryJdbcRepository repository;
 	private final TransactionTemplate transactionTemplate;
 	private final DeliveryAssignmentService assignmentService;
+	private final DeliveryMetrics metrics;
 
 	public DeliveryCompletionService(
 			DeliveryJdbcRepository repository,
 			PlatformTransactionManager transactionManager,
-			DeliveryAssignmentService assignmentService) {
+			DeliveryAssignmentService assignmentService,
+			DeliveryMetrics metrics) {
 		this.repository = repository;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 		this.assignmentService = assignmentService;
+		this.metrics = metrics;
 	}
 
 	public DeliveryCompletionOutcome complete(String assignmentId) {
@@ -58,6 +62,9 @@ public class DeliveryCompletionService {
 						assignmentId,
 						completionEventId,
 						persistedCompletedAt));
+		if (outcome == DeliveryCompletionOutcome.COMPLETED) {
+			metrics.recordCompletedDelivery();
+		}
 		if (outcome == DeliveryCompletionOutcome.COMPLETED
 				|| outcome == DeliveryCompletionOutcome.ALREADY_COMPLETED) {
 			DeliveryDocument delivery = repository.findDeliveryByAssignmentId(assignmentId);

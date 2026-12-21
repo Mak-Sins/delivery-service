@@ -2,7 +2,7 @@
 
 ## 1. Lifecycle metric instrumentation
 
-- [ ] 1.1 Add `deliveries_completed_total` and increment it only for the first `COMPLETED` outcome; verify first completion, accepted replay, conflicting replay, and mismatch paths with focused tests.
+- [x] 1.1 Add `deliveries_completed_total` and increment it only for the first `COMPLETED` outcome; verify first completion, accepted replay, conflicting replay, and mismatch paths with focused tests.
 - [ ] 1.2 Add `delivery_duration_seconds` and `delivery_waiting_time_seconds` timers using persisted lifecycle timestamps; verify successful assignment/completion, replay, and negative-duration edge cases with focused tests.
 
 ## 2. Prometheus exposition and documentation

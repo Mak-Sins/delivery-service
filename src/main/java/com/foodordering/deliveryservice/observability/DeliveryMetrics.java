@@ -52,6 +52,12 @@ public class DeliveryMetrics {
 				.record(duration);
 	}
 
+	public void recordCompletedDelivery() {
+		Counter.builder("deliveries.completed")
+				.register(meterRegistry)
+				.increment();
+	}
+
 	public void recordDriverSelectionDuration(Duration duration, DriverSelectionOutcome outcome) {
 		Timer.builder("driver.selection.duration")
 				.tag("outcome", outcome.value)

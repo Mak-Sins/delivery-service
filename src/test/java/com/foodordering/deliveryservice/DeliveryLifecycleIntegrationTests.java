@@ -17,6 +17,8 @@ import com.foodordering.deliveryservice.service.DeliveryCompletionService;
 import com.foodordering.deliveryservice.service.DriverTransitionOutcome;
 import com.foodordering.deliveryservice.service.DriverTransitionService;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +47,9 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
+
+	@Autowired
+	private MeterRegistry meterRegistry;
 
 	@BeforeEach
 	void clearLifecycleData() {
@@ -178,12 +183,14 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 				Instant.parse("2026-12-08T09:00:00Z"));
 		setDriver("driver-01", DriverState.YELLOW, 11, "assignment-completion");
 		Instant completedAt = Instant.parse("2026-12-15T23:30:00Z");
+		double completedBefore = completedDeliveryCount();
 
 		assertThat(deliveryCompletionService.complete(
 				"assignment-completion",
 				"completion-event",
 				completedAt))
 				.isEqualTo(DeliveryCompletionOutcome.COMPLETED);
+		assertThat(completedDeliveryCount()).isEqualTo(completedBefore + 1);
 
 		DeliveryDocument completed = findDelivery("order-completion");
 		DeliveryDocument nextDelivery = findDelivery("order-pending-after-completion");
@@ -200,11 +207,13 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 				"completion-event",
 				completedAt))
 				.isEqualTo(DeliveryCompletionOutcome.ALREADY_COMPLETED);
+		assertThat(completedDeliveryCount()).isEqualTo(completedBefore + 1);
 		assertThat(deliveryCompletionService.complete(
 				"assignment-completion",
 				"conflicting-completion-event",
 				completedAt.plusMillis(1)))
 				.isEqualTo(DeliveryCompletionOutcome.CONFLICTING_REPLAY);
+		assertThat(completedDeliveryCount()).isEqualTo(completedBefore + 1);
 		assertThat(findDelivery("order-completion").status()).isEqualTo(DeliveryStatus.COMPLETED);
 		assertThat(repository.findDriverById("driver-01").activeAssignmentId())
 				.isEqualTo(nextDelivery.assignmentId());
@@ -323,9 +332,11 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 		createAssignedDelivery("order-mismatched", "event-mismatched", "assignment-mismatched", "driver-01");
 		createAssignedDelivery("order-other-active", "event-other-active", "different-assignment", "driver-01");
 		setDriver("driver-01", DriverState.YELLOW, 9, "different-assignment");
+		double completedBefore = completedDeliveryCount();
 
 		assertThat(deliveryCompletionService.complete("assignment-mismatched"))
 				.isEqualTo(DeliveryCompletionOutcome.ASSIGNMENT_MISMATCH);
+		assertThat(completedDeliveryCount()).isEqualTo(completedBefore);
 
 		assertThat(findDelivery("order-mismatched").status()).isEqualTo(DeliveryStatus.ASSIGNED);
 		DriverDocument driver = repository.findDriverById("driver-01");
@@ -367,5 +378,11 @@ class DeliveryLifecycleIntegrationTests extends AbstractPostgresIntegrationTest 
 				Long.class,
 				driverId,
 				completionDate);
+	}
+
+	private double completedDeliveryCount() {
+		return Counter.builder("deliveries.completed")
+				.register(meterRegistry)
+				.count();
 	}
 }
