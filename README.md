@@ -61,6 +61,9 @@ The assignment performance timers are:
 | `driver_selection_duration_seconds` | seconds | `outcome`: `selected`, `no_available_driver`, `error` | Available-driver lookup duration, including database lock wait |
 | `delivery_assignment_duration_seconds` | seconds | `outcome`: `assigned`, `no_pending_delivery`, `no_available_driver`, `error` | Full assignment call duration, including transaction retries |
 | `db_query_duration_seconds` | seconds | `operation`: fixed assignment operation; `outcome`: `success`, `error` | Duration of the selected assignment-path database operation |
+| `deliveries_completed_total` | count | none | Deliveries that reached their first completed transition |
+| `delivery_duration_seconds` | seconds | none | Physical delivery duration from persisted assignment to completion |
+| `delivery_waiting_time_seconds` | seconds | none | Assignment waiting time from persisted request to assignment |
 
 The timer metrics expose Prometheus `_bucket`, `_count`, and `_sum` series.
 The fixed `operation` values are `find_pending_delivery`,
@@ -68,6 +71,12 @@ The fixed `operation` values are `find_pending_delivery`,
 `insert_dispatch`. No order, driver, assignment, city, or SQL text is used as
 a label. The standard Hikari `hikaricp_connections_pending` gauge reports
 pending database connection requests.
+
+`deliveries_completed_total` increments only for the first `COMPLETED` outcome;
+accepted or conflicting completion replay does not increment it.
+`delivery_duration_seconds` is assignment-to-completion time, not
+Router-to-order-service latency. `delivery_waiting_time_seconds` is
+request-to-assignment waiting, not the full assignment-call latency.
 
 Inspect the endpoint from PowerShell:
 

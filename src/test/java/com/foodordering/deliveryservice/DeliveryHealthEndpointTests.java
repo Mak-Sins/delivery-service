@@ -5,9 +5,11 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.UUID;
 
 import com.foodordering.deliveryservice.messaging.DeliveryRequestedListener;
+import com.foodordering.deliveryservice.observability.DeliveryMetrics;
 
 import com.rabbitmq.client.Channel;
 import org.junit.jupiter.api.Test;
@@ -34,6 +36,9 @@ class DeliveryHealthEndpointTests extends AbstractPostgresIntegrationTest {
 
 	@Autowired
 	private DeliveryRequestedListener deliveryRequestedListener;
+
+	@Autowired
+	private DeliveryMetrics deliveryMetrics;
 
 	@Test
 	void livenessAndReadinessEndpointsReportUp() throws Exception {
@@ -76,6 +81,9 @@ class DeliveryHealthEndpointTests extends AbstractPostgresIntegrationTest {
 				new Message(body.getBytes(StandardCharsets.UTF_8), properties),
 				channel);
 		verify(channel).basicAck(421L, false);
+		deliveryMetrics.recordCompletedDelivery();
+		deliveryMetrics.recordDeliveryDuration(Duration.ofSeconds(30));
+		deliveryMetrics.recordWaitingTime(Duration.ofSeconds(5));
 
 		HttpResponse<String> response = HttpClient.newHttpClient().send(
 				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/actuator/prometheus"))
@@ -99,6 +107,13 @@ class DeliveryHealthEndpointTests extends AbstractPostgresIntegrationTest {
 				.contains("db_query_duration_seconds_bucket")
 				.contains("db_query_duration_seconds_count")
 				.contains("db_query_duration_seconds_sum")
+				.contains("deliveries_completed_total")
+				.contains("delivery_duration_seconds_bucket")
+				.contains("delivery_duration_seconds_count")
+				.contains("delivery_duration_seconds_sum")
+				.contains("delivery_waiting_time_seconds_bucket")
+				.contains("delivery_waiting_time_seconds_count")
+				.contains("delivery_waiting_time_seconds_sum")
 				.contains("driver_selection_duration_seconds_bucket{outcome=\"no_available_driver\"")
 				.contains("delivery_assignment_duration_seconds_bucket{outcome=\"no_available_driver\"")
 				.contains("db_query_duration_seconds_bucket{operation=\"find_pending_delivery\",outcome=\"success\"")

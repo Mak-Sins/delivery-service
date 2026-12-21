@@ -58,6 +58,8 @@ management:
         driver.selection.duration: true
         delivery.assignment.duration: true
         db.query.duration: true
+        delivery.duration: true
+        delivery.waiting.time: true
   health:
     mongo:
       enabled: false
