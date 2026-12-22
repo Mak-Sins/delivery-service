@@ -21,6 +21,9 @@ public class DriverSeeder implements ApplicationRunner {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger(DriverSeeder.class);
 	private static final long RETRY_DELAY_MILLIS = 30000;
+	private static final int LEGACY_DRIVER_COUNT = 20;
+	private static final int LEGACY_DRIVERS_PER_CITY = 4;
+	private static final int DRIVERS_PER_CITY = 40;
 	private static final List<String> CITIES = List.of(
 			"Beograd",
 			"Novi Sad",
@@ -50,9 +53,12 @@ public class DriverSeeder implements ApplicationRunner {
 	private void seedMissingDrivers() {
 		Instant now = Instant.now();
 		try {
-			for (int index = 0; index < 20; index++) {
+			for (int index = 0; index < CITIES.size() * DRIVERS_PER_CITY; index++) {
 				String driverId = "driver-%02d".formatted(index + 1);
-				String city = CITIES.get(index / 4);
+				int cityIndex = index < LEGACY_DRIVER_COUNT
+						? index / LEGACY_DRIVERS_PER_CITY
+						: (index - LEGACY_DRIVER_COUNT) / (DRIVERS_PER_CITY - LEGACY_DRIVERS_PER_CITY);
+				String city = CITIES.get(cityIndex);
 				Instant firstTransitionAt = now.plusSeconds(ThreadLocalRandom.current().nextLong(15, 61));
 				repository.seedDriver(driverId, city, now, firstTransitionAt);
 			}
