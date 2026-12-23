@@ -202,12 +202,12 @@ class DeliveryPersistenceIntegrationTests extends AbstractPostgresIntegrationTes
 	}
 
 	@Test
-	void seedsDriversAndPreservesExistingStateAndDeadline() {
+	void seedsFiveHundredDriversAndPreservesExistingStateAndDeadline() {
 		var seededDrivers = repository.findAllDrivers();
-		assertThat(seededDrivers).hasSize(200);
+		assertThat(seededDrivers).hasSize(500);
 		assertThat(seededDrivers)
 				.extracting(DriverDocument::id)
-				.containsExactlyInAnyOrderElementsOf(IntStream.rangeClosed(1, 200)
+				.containsExactlyInAnyOrderElementsOf(IntStream.rangeClosed(1, 500)
 						.mapToObj(index -> "driver-%02d".formatted(index))
 						.toList());
 		assertThat(seededDrivers)
@@ -219,11 +219,11 @@ class DeliveryPersistenceIntegrationTests extends AbstractPostgresIntegrationTes
 		assertThat(seededDrivers.stream()
 				.collect(Collectors.groupingBy(DriverDocument::city, Collectors.counting())))
 				.containsExactlyInAnyOrderEntriesOf(Map.of(
-						"Beograd", 40L,
-						"Novi Sad", 40L,
-						"Niš", 40L,
-						"Kragujevac", 40L,
-						"Subotica", 40L));
+						"Beograd", 100L,
+						"Novi Sad", 100L,
+						"Niš", 100L,
+						"Kragujevac", 100L,
+						"Subotica", 100L));
 
 		Map<String, String> cityByDriverId = seededDrivers.stream()
 				.collect(Collectors.toMap(DriverDocument::id, DriverDocument::city));
@@ -240,10 +240,18 @@ class DeliveryPersistenceIntegrationTests extends AbstractPostgresIntegrationTes
 				assertThat(cityByDriverId.get("driver-%02d".formatted(driverNumber)))
 						.isEqualTo(expectedCities.get(cityIndex));
 			}
+
+			int firstExpandedDriverNumber = 201 + cityIndex * 60;
+			for (int driverNumber = firstExpandedDriverNumber;
+					driverNumber < firstExpandedDriverNumber + 60;
+					driverNumber++) {
+				assertThat(cityByDriverId.get("driver-%02d".formatted(driverNumber)))
+						.isEqualTo(expectedCities.get(cityIndex));
+			}
 		}
 
 		driverSeeder.run(new DefaultApplicationArguments());
-		assertThat(repository.findAllDrivers()).hasSize(200);
+		assertThat(repository.findAllDrivers()).hasSize(500);
 
 		Instant changedAt = Instant.parse("2026-01-02T03:04:05Z");
 		Instant existingDeadline = Instant.parse("2026-01-02T03:05:05Z");
@@ -270,7 +278,7 @@ class DeliveryPersistenceIntegrationTests extends AbstractPostgresIntegrationTes
 		assertThat(preservedDriver.stateChangedAt()).isEqualTo(changedAt);
 		assertThat(preservedDriver.nextTransitionAt()).isEqualTo(existingDeadline);
 		assertThat(preservedDriver.activeAssignmentId()).isEqualTo("assignment-seed-preserve");
-		assertThat(repository.findAllDrivers()).hasSize(200);
+		assertThat(repository.findAllDrivers()).hasSize(500);
 	}
 
 	@Test
@@ -328,7 +336,7 @@ class DeliveryPersistenceIntegrationTests extends AbstractPostgresIntegrationTes
 		assertThat(meterRegistry.get("delivery.driver.state")
 				.tag("state", "RED")
 				.gauge()
-				.value()).isEqualTo(200);
+				.value()).isEqualTo(500);
 
 		DeliveryTestData.setDriver(
 				jdbcTemplate,
@@ -342,7 +350,7 @@ class DeliveryPersistenceIntegrationTests extends AbstractPostgresIntegrationTes
 		assertThat(meterRegistry.get("delivery.driver.state")
 				.tag("state", "RED")
 				.gauge()
-				.value()).isEqualTo(199);
+				.value()).isEqualTo(499);
 		assertThat(meterRegistry.get("delivery.driver.state")
 				.tag("state", "GREEN")
 				.gauge()

@@ -145,10 +145,11 @@ timestamps. Its initial status is `PENDING`. A delivery becomes `ASSIGNED`
 when a driver is atomically claimed and becomes `COMPLETED` after the
 simulator's completion callback is accepted.
 
-1. Seed 20 synthetic drivers on an empty database, with stable IDs
-   `driver-01` through `driver-20`, distributed as evenly as possible among
-   the five cities. Seeding must be idempotent and must not reset driver state
-   on application restart.
+1. Seed 500 synthetic drivers on an empty database, with stable IDs
+   `driver-01` through `driver-500`, distributed evenly among the five cities
+   (100 per city). Preserve the existing city assignments for IDs 1–200 and
+   assign the additional 300 drivers in groups of 60 per city. Seeding must be
+   idempotent and must not reset driver state on application restart.
 2. A driver is eligible only when their city matches the delivery city and
    their state is `GREEN`.
 3. Claiming a driver must be atomic so concurrent deliveries cannot assign the
