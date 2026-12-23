@@ -23,13 +23,15 @@ public class DriverSeeder implements ApplicationRunner {
 	private static final long RETRY_DELAY_MILLIS = 30000;
 	private static final int LEGACY_DRIVER_COUNT = 20;
 	private static final int LEGACY_DRIVERS_PER_CITY = 4;
-	private static final int DRIVERS_PER_CITY = 40;
+	private static final int PREVIOUS_DRIVERS_PER_CITY = 40;
+	private static final int DRIVERS_PER_CITY = 100;
 	private static final List<String> CITIES = List.of(
 			"Beograd",
 			"Novi Sad",
 			"Niš",
 			"Kragujevac",
 			"Subotica");
+	private static final int PREVIOUS_DRIVER_COUNT = CITIES.size() * PREVIOUS_DRIVERS_PER_CITY;
 
 	private final DeliveryJdbcRepository repository;
 	private volatile boolean seeded;
@@ -55,9 +57,7 @@ public class DriverSeeder implements ApplicationRunner {
 		try {
 			for (int index = 0; index < CITIES.size() * DRIVERS_PER_CITY; index++) {
 				String driverId = "driver-%02d".formatted(index + 1);
-				int cityIndex = index < LEGACY_DRIVER_COUNT
-						? index / LEGACY_DRIVERS_PER_CITY
-						: (index - LEGACY_DRIVER_COUNT) / (DRIVERS_PER_CITY - LEGACY_DRIVERS_PER_CITY);
+				int cityIndex = cityIndexFor(index);
 				String city = CITIES.get(cityIndex);
 				Instant firstTransitionAt = now.plusSeconds(ThreadLocalRandom.current().nextLong(15, 61));
 				repository.seedDriver(driverId, city, now, firstTransitionAt);
@@ -66,5 +66,17 @@ public class DriverSeeder implements ApplicationRunner {
 		} catch (CannotGetJdbcConnectionException exception) {
 			LOGGER.warn("Driver seeding deferred until PostgreSQL is available.", exception);
 		}
+	}
+
+	private static int cityIndexFor(int driverIndex) {
+		if (driverIndex < LEGACY_DRIVER_COUNT) {
+			return driverIndex / LEGACY_DRIVERS_PER_CITY;
+		}
+		if (driverIndex < PREVIOUS_DRIVER_COUNT) {
+			return (driverIndex - LEGACY_DRIVER_COUNT)
+					/ (PREVIOUS_DRIVERS_PER_CITY - LEGACY_DRIVERS_PER_CITY);
+		}
+		return (driverIndex - PREVIOUS_DRIVER_COUNT)
+				/ (DRIVERS_PER_CITY - PREVIOUS_DRIVERS_PER_CITY);
 	}
 }
